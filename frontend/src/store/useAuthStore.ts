@@ -20,9 +20,22 @@ interface AuthState {
   token: string | null;
   setAuth: (user: User, token: string) => void;
   logout: () => Promise<void>;
+  clearSession: () => void;
   setSubscriptionActive: (active: boolean) => void;
   fetchUserSession: () => Promise<void>;
 }
+
+/**
+ * Generación de sesión: se incrementa en cada logout.
+ * Las lecturas de perfil que estaban en vuelo antes del logout se descartan,
+ * para que no "reingresen" al usuario después de cerrar sesión.
+ */
+let authEpoch = 0;
+
+const clearAuthState = () => {
+  authEpoch += 1;
+  return { user: null, token: null };
+};
 
 export const useAuthStore = create<AuthState>()(
   persist(
@@ -30,13 +43,20 @@ export const useAuthStore = create<AuthState>()(
       user: null,
       token: null,
       setAuth: (user, token) => set({ user, token }),
+      clearSession: () => set(clearAuthState()),
       logout: async () => {
+        // 1. Limpieza sincrónica e inmediata: la UI deja de considerar al usuario autenticado
+        //    antes de esperar a la red, evitando el rebote a /dashboard tras el logout.
+        set(clearAuthState());
+
+        // 2. scope 'local' cierra SOLO este dispositivo/pestaña. El comportamiento por defecto
+        //    de Supabase es 'global' y revoca las sesiones de TODOS los dispositivos, lo cual
+        //    rompe el uso simultáneo (POS, pantalla cliente, celular del administrador, etc.).
         try {
-          await supabase.auth.signOut();
+          await supabase.auth.signOut({ scope: 'local' });
         } catch (e) {
           console.error('Error signing out from Supabase:', e);
         }
-        set({ user: null, token: null });
       },
       setSubscriptionActive: (active) => set((state) => {
         if (!state.user) return state;
@@ -48,22 +68,24 @@ export const useAuthStore = create<AuthState>()(
         };
       }),
       fetchUserSession: async () => {
-        const currentUser = get().user;
+        const epoch = authEpoch;
         const { data: { session } } = await supabase.auth.getSession();
-        
-        // Use session user ID or fall back to persisted local user ID
-        const userId = session?.user?.id || currentUser?.id;
-        if (!userId) {
-          set({ user: null, token: null });
+
+        // Nunca resurrectear un usuario persistido si ya no hay una sesión real de Supabase.
+        if (!session?.user) {
+          if (epoch === authEpoch) set({ user: null, token: null });
           return;
         }
+
+        // Si el logout ocurrió mientras estábamos leyendo el perfil, abortar.
+        if (epoch !== authEpoch) return;
 
         try {
           // Fetch additional profile details
           const { data: dbUser, error: dbUserError } = await supabase
             .from('User')
             .select('id, email, name, role, tenantId, onboardingCompleted')
-            .eq('id', userId)
+            .eq('id', session.user.id)
             .single();
 
           if (dbUserError || !dbUser) {
@@ -103,12 +125,26 @@ export const useAuthStore = create<AuthState>()(
             }
           }
 
+          // Re-validar justo antes de escribir: puede haberse cerrado sesión en otra pestaña
+          // del mismo dispositivo mientras se hacían las consultas.
+          if (epoch !== authEpoch) return;
+          const { data: freshSession } = await supabase.auth.getSession();
+          if (!freshSession.session || freshSession.session.user.id !== session.user.id) return;
+
+          // El "Modo Empleado" es sólo de la sesión activa: no debe ser sobrescrito
+          // por la revalidación periódica si el perfil en DB sigue siendo ADMIN.
+          const previous = get().user;
+          const keepLocalEmployeeMode =
+            previous?.id === session.user.id &&
+            previous.role === 'EMPLOYEE' &&
+            dbUser.role === 'ADMIN';
+
           set({
             user: {
               id: dbUser.id,
               email: dbUser.email,
               name: dbUser.name,
-              role: dbUser.role as 'ADMIN' | 'EMPLOYEE',
+              role: keepLocalEmployeeMode ? 'EMPLOYEE' : (dbUser.role as 'ADMIN' | 'EMPLOYEE'),
               tenantId: dbUser.tenantId,
               plan: tenant?.plan || 'FREE',
               subActive: isSubActive,
@@ -116,7 +152,7 @@ export const useAuthStore = create<AuthState>()(
               salesCount: count || 0,
               onboardingCompleted: dbUser.onboardingCompleted || false
             },
-            token: session?.access_token || get().token || ''
+            token: freshSession.session.access_token
           });
         } catch (e) {
           console.error('Error fetching user profile:', e);

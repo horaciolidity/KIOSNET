@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useAuthStore } from '../store/useAuthStore';
-import { Lock, Mail, Loader2, Store, User, ArrowRight, Gift, Headphones, Users, Monitor, Printer, Package } from 'lucide-react';
+import { Lock, Mail, Loader2, Store, User, ArrowRight, Gift, Headphones, Users, Monitor, Printer, Package, Eye, EyeOff } from 'lucide-react';
 import { supabase } from '../utils/supabaseClient';
 
 const Login: React.FC = () => {
@@ -13,6 +13,9 @@ const Login: React.FC = () => {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [success, setSuccess] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
+  const [showReset, setShowReset] = useState(false);
+  const [resetSent, setResetSent] = useState(false);
   const { setAuth } = useAuthStore();
   const navigate = useNavigate();
 
@@ -23,14 +26,36 @@ const Login: React.FC = () => {
     setSuccess('');
 
     try {
-      const cleanEmail = email.trim();
+      const cleanEmail = email.trim().toLowerCase();
+      const normalizedPassword = password.trim();
+
       // 1. Authenticate with Supabase Auth
-      let { data, error: authError } = await supabase.auth.signInWithPassword({ email: cleanEmail, password });
-      
+      let { data, error: authError } = await supabase.auth.signInWithPassword({
+        email: cleanEmail,
+        password: normalizedPassword
+      });
+
+      // Los teclados móviles pueden insertar espacios invisibles al copiar/pegar.
+      // Si falló y el texto original era distinto, reintentamos sin normalizar.
+      if (authError && normalizedPassword !== password) {
+        const retry = await supabase.auth.signInWithPassword({ email: cleanEmail, password });
+        data = retry.data;
+        authError = retry.error;
+      }
+
       let sessionUser = data?.user;
       let isAutoRegistered = false;
 
       if (authError) {
+        const msg = authError.message || '';
+        if (/email not confirmed/i.test(msg)) {
+          throw new Error('Tu email todavía no está confirmado. Revisá tu casilla y confirmá la cuenta para poder ingresar.');
+        }
+        if (/invalid login credentials|invalid password|invalid credentials/i.test(msg)) {
+          throw new Error(
+            'Email o contraseña incorrectos. Verificá que uses el mismo email con el que te registraste y que la contraseña no tenga espacios al principio o al final. Tu cuenta puede usarse en varios dispositivos a la vez.'
+          );
+        }
         throw authError;
       }
 
@@ -113,9 +138,10 @@ const Login: React.FC = () => {
     setSuccess('');
 
     try {
-      const cleanEmail = email.trim();
+      const cleanEmail = email.trim().toLowerCase();
+      const cleanPassword = password.trim();
       // 1. Sign up to Supabase Auth
-      const { data: authData, error: authError } = await supabase.auth.signUp({ email: cleanEmail, password });
+      const { data: authData, error: authError } = await supabase.auth.signUp({ email: cleanEmail, password: cleanPassword });
       if (authError) throw authError;
 
       const sessionUser = authData?.user;
@@ -186,7 +212,7 @@ const Login: React.FC = () => {
       setSuccess('¡Comercio registrado con éxito! Iniciando sesión...');
 
       // 3. Complete login
-      const { data: loginData, error: loginError } = await supabase.auth.signInWithPassword({ email: cleanEmail, password });
+      const { data: loginData, error: loginError } = await supabase.auth.signInWithPassword({ email: cleanEmail, password: cleanPassword });
       if (loginError) throw loginError;
 
       const userObj = {
@@ -209,6 +235,23 @@ const Login: React.FC = () => {
 
     } catch (err: any) {
       setError(err.message || 'Error al registrar el comercio');
+      setLoading(false);
+    }
+  };
+
+  const handleResetPassword = async () => {
+    setLoading(true);
+    setError('');
+    setSuccess('');
+    try {
+      const { error: resetError } = await supabase.auth.resetPasswordForEmail(email.trim().toLowerCase(), {
+        redirectTo: `${window.location.origin}/login`
+      });
+      if (resetError) throw resetError;
+      setResetSent(true);
+    } catch (err: any) {
+      setError(err.message || 'No se pudo enviar el correo de recuperación');
+    } finally {
       setLoading(false);
     }
   };
@@ -429,10 +472,15 @@ const Login: React.FC = () => {
                 <div className="relative">
                   <Mail className="absolute left-4 top-3.5 w-5 h-5 text-zinc-500" />
                   <input
-                    type="email"
                     value={email}
                     onChange={(e) => setEmail(e.target.value)}
                     placeholder="juan@ejemplo.com"
+                    type="email"
+                    inputMode="email"
+                    autoComplete="email"
+                    autoCapitalize="none"
+                    autoCorrect="off"
+                    spellCheck={false}
                     className="w-full bg-zinc-950/80 border border-white/10 rounded-xl py-3 px-12 text-white placeholder:text-zinc-600 focus:outline-none focus:ring-2 focus:ring-emerald-500/50 focus:border-emerald-500/50 transition-all text-sm"
                     required
                   />
@@ -444,13 +492,25 @@ const Login: React.FC = () => {
                 <div className="relative">
                   <Lock className="absolute left-4 top-3.5 w-5 h-5 text-zinc-500" />
                   <input
-                    type="password"
+                    type={showPassword ? 'text' : 'password'}
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
                     placeholder="••••••••"
+                    autoComplete="new-password"
+                    autoCapitalize="none"
+                    autoCorrect="off"
+                    spellCheck={false}
                     className="w-full bg-zinc-950/80 border border-white/10 rounded-xl py-3 px-12 text-white placeholder:text-zinc-600 focus:outline-none focus:ring-2 focus:ring-emerald-500/50 focus:border-emerald-500/50 transition-all text-sm"
                     required
                   />
+                  <button
+                    type="button"
+                    onClick={() => setShowPassword(!showPassword)}
+                    className="absolute right-4 top-3.5 text-zinc-500 hover:text-zinc-300 cursor-pointer"
+                    aria-label={showPassword ? 'Ocultar contraseña' : 'Mostrar contraseña'}
+                  >
+                    {showPassword ? <EyeOff className="w-5 h-5" /> : <Eye className="w-5 h-5" />}
+                  </button>
                 </div>
               </div>
 
@@ -493,10 +553,15 @@ const Login: React.FC = () => {
                 <div className="relative">
                   <Mail className="absolute left-4 top-3.5 w-5 h-5 text-zinc-500" />
                   <input
-                    type="email"
                     value={email}
                     onChange={(e) => setEmail(e.target.value)}
                     placeholder="tu@email.com"
+                    type="email"
+                    inputMode="email"
+                    autoComplete="username"
+                    autoCapitalize="none"
+                    autoCorrect="off"
+                    spellCheck={false}
                     className="w-full bg-zinc-950/80 border border-white/10 rounded-xl py-3 px-12 text-white placeholder:text-zinc-600 focus:outline-none focus:ring-2 focus:ring-emerald-500/50 focus:border-emerald-500/50 transition-all text-sm"
                     required
                   />
@@ -506,18 +571,75 @@ const Login: React.FC = () => {
               <div className="space-y-1.5">
                 <div className="flex items-center justify-between ml-1">
                   <label className="text-xs font-semibold text-zinc-400 uppercase tracking-wider">Contraseña</label>
-                  <a href="#" className="text-xs text-emerald-400 hover:text-emerald-300 transition-colors">¿Olvidaste tu contraseña?</a>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowReset(!showReset);
+                      setResetSent(false);
+                      setError('');
+                    }}
+                    className="text-xs text-emerald-400 hover:text-emerald-300 transition-colors cursor-pointer"
+                  >
+                    ¿Olvidaste tu contraseña?
+                  </button>
                 </div>
+
+                {showReset && (
+                  <div className="p-4 rounded-xl bg-emerald-500/5 border border-emerald-500/20 space-y-3">
+                    <p className="text-[11px] text-zinc-300 leading-snug">
+                      Ingresá tu email y te enviaremos un link para restablecer la contraseña.
+                    </p>
+                    <div className="flex gap-2">
+                      <input
+                        type="email"
+                        inputMode="email"
+                        autoComplete="email"
+                        autoCapitalize="none"
+                        autoCorrect="off"
+                        spellCheck={false}
+                        value={email}
+                        onChange={(e) => setEmail(e.target.value)}
+                        placeholder="tu@email.com"
+                        className="flex-1 min-w-0 bg-zinc-950/80 border border-white/10 rounded-lg px-3 py-2 text-white text-xs placeholder:text-zinc-600 outline-none focus:border-emerald-500/50"
+                        required
+                      />
+                      <button
+                        type="button"
+                        onClick={handleResetPassword}
+                        disabled={loading || resetSent}
+                        className="bg-emerald-500 text-zinc-950 font-black text-xs px-3 rounded-lg disabled:opacity-50 cursor-pointer"
+                      >
+                        Enviar
+                      </button>
+                    </div>
+                    {resetSent && (
+                      <p className="text-[11px] text-emerald-400 font-semibold">Correo enviado. Revisá tu casilla (y la carpeta de spam).</p>
+                    )}
+                  </div>
+                )}
+
                 <div className="relative">
                   <Lock className="absolute left-4 top-3.5 w-5 h-5 text-zinc-500" />
                   <input
-                    type="password"
+                    type={showPassword ? 'text' : 'password'}
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
                     placeholder="••••••••"
+                    autoComplete="current-password"
+                    autoCapitalize="none"
+                    autoCorrect="off"
+                    spellCheck={false}
                     className="w-full bg-zinc-950/80 border border-white/10 rounded-xl py-3 px-12 text-white placeholder:text-zinc-600 focus:outline-none focus:ring-2 focus:ring-emerald-500/50 focus:border-emerald-500/50 transition-all text-sm"
                     required
                   />
+                  <button
+                    type="button"
+                    onClick={() => setShowPassword(!showPassword)}
+                    className="absolute right-4 top-3.5 text-zinc-500 hover:text-zinc-300 cursor-pointer"
+                    aria-label={showPassword ? 'Ocultar contraseña' : 'Mostrar contraseña'}
+                  >
+                    {showPassword ? <EyeOff className="w-5 h-5" /> : <Eye className="w-5 h-5" />}
+                  </button>
                 </div>
               </div>
 
