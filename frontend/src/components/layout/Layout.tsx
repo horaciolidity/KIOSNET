@@ -325,6 +325,7 @@ const Layout: React.FC<LayoutProps> = ({ children }) => {
   }, [location.search, navigate, location.pathname, token, setAuth, user]);
 
   const isEmployee = user?.role === 'EMPLOYEE';
+  const isProPlan = Boolean(user?.subActive && user?.plan === 'PRO');
   const isPlanExpired = user?.subExpiresAt ? new Date(user.subExpiresAt) < new Date() : false;
   const isFreeTrialActive = (user?.salesCount ?? 0) < 50;
   const salesBlocked = isFreeTrialActive ? false : (user?.plan === 'FREE' ? true : isPlanExpired);
@@ -540,6 +541,13 @@ const Layout: React.FC<LayoutProps> = ({ children }) => {
 
           <button 
             onClick={handleRoleToggle}
+            title={
+              isEmployee
+                ? 'Rol activo: Empleado'
+                : isProPlan
+                  ? 'Rol activo: Administrador — Cambiar a Empleado'
+                  : 'Rol activo: Administrador — Modo Empleado disponible en plan PRO'
+            }
             className={`w-full flex items-center gap-4 px-4 py-2 rounded-xl transition-all text-left ${
               isEmployee 
                 ? 'bg-orange-500/10 hover:bg-orange-500/20 border border-orange-500/20' 
@@ -555,6 +563,17 @@ const Layout: React.FC<LayoutProps> = ({ children }) => {
                 <p className={`text-xs font-black mt-0.5 ${isEmployee ? 'text-orange-500' : 'text-emerald-500'}`}>
                   {isEmployee ? 'Empleado' : 'Administrador'}
                 </p>
+                {!isEmployee && (
+                  isProPlan ? (
+                    <p className="text-[9px] font-bold text-indigo-500/80 dark:text-indigo-400/80 mt-1 leading-tight">
+                      Cambiar a Empleado →
+                    </p>
+                  ) : (
+                    <p className="text-[9px] font-bold text-slate-400/90 mt-1 leading-tight">
+                      🔒 Empleado: plan PRO
+                    </p>
+                  )
+                )}
               </div>
             )}
           </button>

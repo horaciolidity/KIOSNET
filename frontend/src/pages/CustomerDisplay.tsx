@@ -111,7 +111,7 @@ const CustomerDisplay: React.FC = () => {
                   </div>
                 )
               ) : (
-                displayData.paymentMethod === 'EFECTIVO' && Number(displayData.amountPaid) > 0 ? (
+                (displayData.paymentMethod === 'EFECTIVO' || displayData.paymentMethod === 'MIXTO') && Number(displayData.amountPaid) > 0 ? (
                   <div className="bg-white/10 p-6 rounded-[32px] space-y-4 animate-in fade-in slide-in-from-bottom-2 duration-300">
                     <div className="flex justify-between font-bold text-blue-100 text-lg">
                       <span>Paga con:</span>

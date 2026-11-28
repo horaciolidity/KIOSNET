@@ -225,9 +225,14 @@ const History: React.FC = () => {
                         <div className="flex items-center gap-2 text-xs font-bold text-slate-500 uppercase">
                           {item.method === 'EFECTIVO' ? <Banknote size={14}/> : 
                            item.method === 'TRANSFERENCIA' ? <SendHorizontal size={14}/> : 
+                           item.method === 'MERCADOPAGO' ? <CreditCard size={14}/> :
                            item.method === 'CUENTA_CORRIENTE' ? <CreditCard size={14}/> : 
                            item.method === 'NINGUNO' ? null : <CreditCard size={14}/>}
-                          {item.method !== 'NINGUNO' && (item.method === 'CUENTA_CORRIENTE' ? 'CTA. CTE' : item.method)}
+                          {item.method !== 'NINGUNO' && (
+                            item.method === 'CUENTA_CORRIENTE' ? 'CTA. CTE'
+                            : item.method === 'MERCADOPAGO' ? 'QR / MP'
+                            : item.method
+                          )}
                         </div>
                       </td>
                       <td className={`px-8 py-5 text-right font-black text-lg ${

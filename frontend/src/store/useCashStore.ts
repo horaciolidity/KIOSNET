@@ -7,7 +7,7 @@ export interface CashTransaction {
   type: 'INGRESO' | 'EGRESO' | 'VENTA' | 'SISTEMA' | 'PAGO_DEUDA';
   amount: number;
   profit?: number;
-  method: 'EFECTIVO' | 'DEBITO' | 'CREDITO' | 'TRANSFERENCIA' | 'NINGUNO' | 'CUENTA_CORRIENTE';
+  method: 'EFECTIVO' | 'DEBITO' | 'CREDITO' | 'TRANSFERENCIA' | 'NINGUNO' | 'CUENTA_CORRIENTE' | 'MERCADOPAGO';
   description: string;
   timestamp: string;
   details?: any;
@@ -88,6 +88,7 @@ export function mapDbToFrontendType(type: 'IN' | 'OUT', description: string, pay
     if (pm === 'DEBITO') method = 'DEBITO';
     else if (pm === 'CREDITO') method = 'CREDITO';
     else if (pm === 'TRANSFERENCIA') method = 'TRANSFERENCIA';
+    else if (pm === 'MERCADOPAGO') method = 'MERCADOPAGO';
     else if (pm === 'CUENTA_CORRIENTE') method = 'CUENTA_CORRIENTE';
     else if (pm === 'NINGUNO') method = 'NINGUNO';
     else method = 'EFECTIVO';

@@ -18,7 +18,8 @@ import {
   ChevronUp,
   BookOpen,
   Receipt,
-  Package
+  Package,
+  QrCode
 } from 'lucide-react';
 import { useCashStore, mapDbToFrontendType } from '../store/useCashStore';
 import { useAuthStore } from '../store/useAuthStore';
@@ -34,6 +35,7 @@ const METHOD_META: Record<string, { label: string; color: string; bg: string }> 
   DEBITO:          { label: 'Débito',            color: 'text-violet-600',  bg: 'bg-violet-50 dark:bg-violet-500/10' },
   CREDITO:         { label: 'Crédito',           color: 'text-pink-600',    bg: 'bg-pink-50 dark:bg-pink-500/10' },
   CUENTA_CORRIENTE:{ label: 'Cta. Corriente',   color: 'text-orange-600',  bg: 'bg-orange-50 dark:bg-orange-500/10' },
+  MERCADOPAGO:     { label: 'QR / MP',           color: 'text-sky-600',     bg: 'bg-sky-50 dark:bg-sky-500/10' },
   NINGUNO:         { label: 'Sin método',        color: 'text-slate-400',   bg: 'bg-slate-100 dark:bg-slate-800' },
 };
 
@@ -80,7 +82,8 @@ const Cash: React.FC = () => {
   const salesDebit       = txs.filter(t => t.type === 'VENTA' && t.method === 'DEBITO').reduce((s, t) => s + t.amount, 0);
   const salesCredit      = txs.filter(t => t.type === 'VENTA' && t.method === 'CREDITO').reduce((s, t) => s + t.amount, 0);
   const salesCC          = txs.filter(t => t.type === 'VENTA' && t.method === 'CUENTA_CORRIENTE').reduce((s, t) => s + t.amount, 0);
-  const totalSales       = salesCash + salesTransfer + salesDebit + salesCredit + salesCC;
+  const salesMp          = txs.filter(t => t.type === 'VENTA' && t.method === 'MERCADOPAGO').reduce((s, t) => s + t.amount, 0);
+  const totalSales       = salesCash + salesTransfer + salesDebit + salesCredit + salesCC + salesMp;
 
   // Manual entries by method
   const manualIncomes    = txs.filter(t => t.type === 'INGRESO').reduce((s, t) => s + t.amount, 0);
@@ -97,8 +100,9 @@ const Cash: React.FC = () => {
   const totalDebit       = salesDebit   + txs.filter(t => t.type !== 'VENTA' && t.type !== 'EGRESO' && t.method === 'DEBITO').reduce((s, t) => s + t.amount, 0);
   const totalCredit      = salesCredit  + txs.filter(t => t.type !== 'VENTA' && t.type !== 'EGRESO' && t.method === 'CREDITO').reduce((s, t) => s + t.amount, 0);
   const totalCC          = salesCC      + txs.filter(t => t.type !== 'VENTA' && t.type !== 'EGRESO' && t.method === 'CUENTA_CORRIENTE').reduce((s, t) => s + t.amount, 0);
+  const totalMp          = salesMp      + txs.filter(t => t.type !== 'VENTA' && t.type !== 'EGRESO' && t.method === 'MERCADOPAGO').reduce((s, t) => s + t.amount, 0);
 
-  const saleCount        = txs.filter(t => t.type === 'VENTA').length;
+  const saleCount        = new Set(txs.filter(t => t.type === 'VENTA').map(t => t.details?.saleId || t.id)).size;
 
   const handleOpen = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -242,11 +246,12 @@ const Cash: React.FC = () => {
           {/* ── Payment Method Cards (detailed breakdown) ── */}
           <div>
             <h2 className="text-xs font-black uppercase tracking-widest text-slate-400 mb-4">Recaudación por Medio de Pago</h2>
-            <div id="tour-cash-payments" className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-4">
+            <div id="tour-cash-payments" className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-4">
               <PaymentCard title="Efectivo"       amount={salesCash}     icon={<Banknote size={22}/>}       colorKey="EFECTIVO" />
               <PaymentCard title="Transferencia"  amount={totalTransfers} icon={<SendHorizontal size={22}/>} colorKey="TRANSFERENCIA" />
               <PaymentCard title="Débito"         amount={totalDebit}    icon={<CreditCard size={22}/>}     colorKey="DEBITO" />
               <PaymentCard title="Crédito"        amount={totalCredit}   icon={<CreditCard size={22}/>}     colorKey="CREDITO" />
+              <PaymentCard title="QR / MP"        amount={totalMp}       icon={<QrCode size={22}/>}         colorKey="MERCADOPAGO" />
               <PaymentCard title="Cta. Corriente" amount={totalCC}       icon={<Activity size={22}/>}       colorKey="CUENTA_CORRIENTE" />
             </div>
           </div>
@@ -275,6 +280,7 @@ const Cash: React.FC = () => {
                     <ArqueoRow label="Ventas Transferencia"  amount={salesTransfer}             color="text-blue-600" />
                     <ArqueoRow label="Ventas Débito"         amount={salesDebit}                color="text-violet-600" />
                     <ArqueoRow label="Ventas Crédito"        amount={salesCredit}               color="text-pink-600" />
+                    <ArqueoRow label="Ventas QR / MP"         amount={salesMp}                   color="text-sky-600" />
                     <ArqueoRow label="Ventas Cta. Corriente" amount={salesCC}                   color="text-orange-600" bold={false} italic />
                     <ArqueoRow label="Ingresos Manuales"     amount={manualIncomes}             color="text-emerald-500" />
                     <ArqueoRow label="Cobros de Deuda"       amount={debtPayments}              color="text-emerald-500" />
@@ -296,6 +302,7 @@ const Cash: React.FC = () => {
                       <ArqueoRow label="Transferencias"      amount={totalTransfers}            color="text-blue-500" sign="=" />
                       <ArqueoRow label="Débito"              amount={totalDebit}                color="text-violet-500" sign="=" />
                       <ArqueoRow label="Crédito"             amount={totalCredit}               color="text-pink-500" sign="=" />
+                      <ArqueoRow label="QR / Mercado Pago"   amount={totalMp}                   color="text-sky-500" sign="=" />
                       <ArqueoRow label="Cta. Corriente"      amount={totalCC}                   color="text-orange-500" sign="=" italic />
                     </div>
 
@@ -388,6 +395,7 @@ const Cash: React.FC = () => {
                           <span className={`inline-flex items-center gap-1.5 text-xs font-bold px-3 py-1.5 rounded-full ${meta.bg} ${meta.color}`}>
                             {tx.method === 'EFECTIVO' ? <Banknote size={12}/> 
                               : tx.method === 'TRANSFERENCIA' ? <SendHorizontal size={12}/> 
+                              : tx.method === 'MERCADOPAGO' ? <QrCode size={12}/>
                               : <CreditCard size={12}/>}
                             {meta.label}
                           </span>
@@ -421,6 +429,8 @@ const Cash: React.FC = () => {
                         {totalTransfers > 0 && <span className="text-blue-600">${totalTransfers.toLocaleString()} transf.</span>}
                         {totalDebit > 0 && <span className="text-violet-600">${totalDebit.toLocaleString()} débito</span>}
                         {totalCredit > 0 && <span className="text-pink-600">${totalCredit.toLocaleString()} crédito</span>}
+                        {totalMp > 0 && <span className="text-sky-600">${totalMp.toLocaleString()} QR/MP</span>}
+                        {totalCC > 0 && <span className="text-orange-600">${totalCC.toLocaleString()} cta. cte.</span>}
                       </div>
                     </td>
                     {!isEmployee && (
@@ -566,6 +576,7 @@ const Cash: React.FC = () => {
                                           <span className={`inline-flex items-center gap-1 text-[10px] font-bold px-2 py-1 rounded-full ${tMeta.bg} ${tMeta.color}`}>
                                             {t.method === 'EFECTIVO' ? <Banknote size={10}/> 
                                               : t.method === 'TRANSFERENCIA' ? <SendHorizontal size={10}/> 
+                                              : t.method === 'MERCADOPAGO' ? <QrCode size={10}/>
                                               : <CreditCard size={10}/>}
                                             {tMeta.label}
                                           </span>

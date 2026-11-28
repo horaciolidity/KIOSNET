@@ -17,7 +17,8 @@ import {
   AlertCircle,
   QrCode,
   Loader2,
-  Scale
+  Scale,
+  Wallet
 } from 'lucide-react';
 import { useInventoryStore } from '../store/useInventoryStore';
 import type { Product, ProductCategory } from '../store/useInventoryStore';
@@ -33,6 +34,51 @@ import { MercadoPagoService } from '../services/mercadoPagoService';
 interface CartItem extends Product {
   quantity: number;
 }
+
+type PaymentMethod =
+  | 'EFECTIVO'
+  | 'TRANSFERENCIA'
+  | 'DEBITO'
+  | 'CREDITO'
+  | 'CUENTA_CORRIENTE'
+  | 'MERCADOPAGO'
+  | 'MIXTO';
+
+// Every method that can take part in a mixed (split) payment.
+type SplitMethod = Exclude<PaymentMethod, 'MIXTO'>;
+
+const PAYMENT_LABELS: Record<PaymentMethod, string> = {
+  EFECTIVO: 'Efectivo',
+  TRANSFERENCIA: 'Transferencia',
+  DEBITO: 'Débito',
+  CREDITO: 'Crédito',
+  CUENTA_CORRIENTE: 'Cuenta Corriente',
+  MERCADOPAGO: 'QR / Mercado Pago',
+  MIXTO: 'Pago Mixto'
+};
+
+const SPLIT_METHODS: { key: SplitMethod; label: string; icon: React.ReactNode }[] = [
+  { key: 'EFECTIVO', label: 'Efectivo', icon: <Banknote size={18} /> },
+  { key: 'TRANSFERENCIA', label: 'Transferencia', icon: <SendHorizontal size={18} /> },
+  { key: 'DEBITO', label: 'Débito', icon: <CreditCard size={18} /> },
+  { key: 'CREDITO', label: 'Crédito', icon: <CreditCard size={18} /> },
+  { key: 'MERCADOPAGO', label: 'QR / Mercado Pago', icon: <QrCode size={18} className="text-[#009EE3]" /> },
+  { key: 'CUENTA_CORRIENTE', label: 'Cuenta Corriente', icon: <UserPlus size={18} /> }
+];
+
+const EMPTY_SPLIT: Record<SplitMethod, string> = {
+  EFECTIVO: '',
+  TRANSFERENCIA: '',
+  DEBITO: '',
+  CREDITO: '',
+  MERCADOPAGO: '',
+  CUENTA_CORRIENTE: ''
+};
+
+const parseMoney = (value: string): number => {
+  const parsed = parseFloat((value || '').replace(',', '.'));
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : 0;
+};
 
 const CATEGORY_EMOJIS: Record<ProductCategory, string> = {
   'Lacteos': '🥛',
@@ -82,7 +128,8 @@ const POS: React.FC = () => {
 
   // Checkout State
   const [isCheckoutOpen, setIsCheckoutOpen] = useState(false);
-  const [paymentMethod, setPaymentMethod] = useState<'EFECTIVO' | 'TRANSFERENCIA' | 'DEBITO' | 'CREDITO' | 'CUENTA_CORRIENTE' | 'MERCADOPAGO'>('EFECTIVO');
+  const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('EFECTIVO');
+  const [splitAmounts, setSplitAmounts] = useState<Record<SplitMethod, string>>({ ...EMPTY_SPLIT });
   const [amountPaid, setAmountPaid] = useState<string>('');
   const [note, setNote] = useState('');
   const [isFinished, setIsFinished] = useState(false);
@@ -182,7 +229,36 @@ const POS: React.FC = () => {
   const total = cart.reduce((sum, item) => sum + (getItemPrice(item) * item.quantity), 0);
   const totalCost = cart.reduce((sum, item) => sum + (item.costPrice * item.quantity), 0);
   const profit = total - totalCost;
-  const change = Number(amountPaid) > 0 ? Number(amountPaid) - total : 0;
+
+  // ── Mixed payment (split) calculations ──
+  const splitTotal = SPLIT_METHODS.reduce((sum, m) => sum + parseMoney(splitAmounts[m.key]), 0);
+  const splitRemaining = Math.max(0, Math.round((total - splitTotal) * 100) / 100);
+  const splitCash = parseMoney(splitAmounts.EFECTIVO);
+  const splitCredit = parseMoney(splitAmounts.CUENTA_CORRIENTE);
+  const splitCashReceived = Number(amountPaid) > 0 ? Number(amountPaid) : splitCash;
+  const splitChange = splitCash > 0 ? Math.max(0, splitCashReceived - splitCash) : 0;
+  const splitItems = SPLIT_METHODS
+    .map(m => ({ method: m.key, label: PAYMENT_LABELS[m.key], amount: parseMoney(splitAmounts[m.key]) }))
+    .filter(item => item.amount > 0);
+
+  const change = paymentMethod === 'MIXTO'
+    ? splitChange
+    : (Number(amountPaid) > 0 ? Number(amountPaid) - total : 0);
+
+  const paymentLines = paymentMethod === 'MIXTO'
+    ? splitItems.map(item => ({ label: item.label, amount: item.amount }))
+    : [{ label: PAYMENT_LABELS[paymentMethod], amount: Number(amountPaid) || total }];
+
+  const setSplitAmount = (key: SplitMethod, value: string) => {
+    const clean = value.replace(/[^\d.,]/g, '');
+    setSplitAmounts(prev => ({ ...prev, [key]: clean }));
+  };
+
+  const selectPaymentMethod = (method: PaymentMethod) => {
+    setPaymentMethod(method);
+    // Avoid carrying a stale "cash received" value between payment modes.
+    setAmountPaid('');
+  };
 
   React.useEffect(() => {
     broadcastChannelRef.current = new BroadcastChannel('pos_display_channel');
@@ -284,6 +360,22 @@ const POS: React.FC = () => {
 
       const newSaleId = crypto.randomUUID();
 
+      // Payment breakdown: single method or a combination of methods (MIXTO)
+      const isMixed = paymentMethod === 'MIXTO';
+      const paymentParts = isMixed
+        ? splitItems
+        : [{ method: paymentMethod as SplitMethod, label: PAYMENT_LABELS[paymentMethod], amount: total }];
+      const cashPart = paymentParts.filter(p => p.method === 'EFECTIVO').reduce((sum, p) => sum + p.amount, 0);
+      const creditPart = paymentParts.filter(p => p.method === 'CUENTA_CORRIENTE').reduce((sum, p) => sum + p.amount, 0);
+      const receivedCash = isMixed
+        ? (cashPart > 0 ? splitCashReceived : total)
+        : (Number(amountPaid) > 0 ? Number(amountPaid) : total);
+      const saleChange = isMixed
+        ? splitChange
+        : (Number(amountPaid) > 0 ? Number(amountPaid) - total : 0);
+      const salePaymentCode: 'CASH' | 'TRANSFER' | 'CREDIT' =
+        cashPart > 0 ? 'CASH' : creditPart >= total - 0.05 ? 'CREDIT' : 'TRANSFER';
+
       // 2. Optimistic UI update: reduce stock immediately in memory
       useInventoryStore.setState((state) => ({
         products: state.products.map(p => {
@@ -292,9 +384,9 @@ const POS: React.FC = () => {
         })
       }));
 
-      if (paymentMethod === 'CUENTA_CORRIENTE' && selectedCustomerId) {
+      if (creditPart > 0 && selectedCustomerId) {
         useCustomerStore.setState((state) => ({
-          customers: state.customers.map(c => c.id === selectedCustomerId ? { ...c, debt: (c.debt || 0) + total } : c)
+          customers: state.customers.map(c => c.id === selectedCustomerId ? { ...c, debt: (c.debt || 0) + creditPart } : c)
         }));
       }
 
@@ -306,12 +398,12 @@ const POS: React.FC = () => {
           total: Number(total),
           subtotal: Number(total),
           discount: 0,
-          paymentMethod: paymentMethod === 'EFECTIVO' ? 'CASH' : paymentMethod === 'CUENTA_CORRIENTE' ? 'CREDIT' : 'TRANSFER',
+          paymentMethod: salePaymentCode,
           customerId: selectedCustomerId || null,
           sellerId: user.id,
           tenantId: user.tenantId,
-          receivedAmount: Number(amountPaid) || total,
-          changeAmount: change,
+          receivedAmount: receivedCash,
+          changeAmount: saleChange,
           status: 'COMPLETED',
           updatedAt: new Date().toISOString()
         });
@@ -339,7 +431,7 @@ const POS: React.FC = () => {
           .eq('id', item.id);
       });
 
-      const customerUpdatePromise = (paymentMethod === 'CUENTA_CORRIENTE' && selectedCustomerId)
+      const customerUpdatePromise = (creditPart > 0 && selectedCustomerId)
         ? (async () => {
             const { data: cust } = await supabase
               .from('Customer')
@@ -349,7 +441,7 @@ const POS: React.FC = () => {
             const currentBalance = cust?.balance || 0;
             return supabase
               .from('Customer')
-              .update({ balance: currentBalance + total })
+              .update({ balance: currentBalance + creditPart })
               .eq('id', selectedCustomerId);
           })()
         : Promise.resolve();
@@ -370,28 +462,46 @@ const POS: React.FC = () => {
       setIsWaitingForMP(false);
       setIsSubmitting(false);
 
-      // 5. Register in cash store
+      // 5. Register in cash store — one movement per payment method so arqueos stay exact
       const customer = customers.find(c => c.id === selectedCustomerId);
       const customerName = customer ? customer.name : '';
+      const mixedLabel = isMixed
+        ? paymentParts.map(p => `${p.label} $${p.amount.toLocaleString()}`).join(' + ')
+        : '';
 
-      addTransaction({
-        type: 'VENTA',
-        amount: total,
-        profit: profit,
-        method: paymentMethod === 'MERCADOPAGO' ? 'TRANSFERENCIA' as any : paymentMethod as any,
-        description: `Venta ${newSaleId} ${customerName ? `(Cliente: ${customerName})` : ''} ${note ? '- ' + note : ''}`,
-        details: {
-          items: cart.map(item => ({
-            name: item.name,
-            quantity: item.quantity,
-            price: item.price,
-            category: item.category
-          })),
-          saleId: newSaleId,
-          note: note,
-          customerId: selectedCustomerId
+      let allocatedProfit = 0;
+      for (let index = 0; index < paymentParts.length; index++) {
+        const part = paymentParts[index];
+        const isLastPart = index === paymentParts.length - 1;
+        let partProfit: number;
+        if (isLastPart) {
+          partProfit = parseFloat((profit - allocatedProfit).toFixed(2));
+        } else {
+          partProfit = total > 0 ? parseFloat((profit * (part.amount / total)).toFixed(2)) : 0;
+          allocatedProfit = parseFloat((allocatedProfit + partProfit).toFixed(2));
         }
-      });
+
+        // Sequential so the running cash balance accumulates correctly across parts.
+        await addTransaction({
+          type: 'VENTA',
+          amount: part.amount,
+          profit: partProfit,
+          method: part.method,
+          description: `Venta ${newSaleId}${customerName ? ` (Cliente: ${customerName})` : ''}${note ? ' - ' + note : ''}${isMixed ? ` · Mixto: ${mixedLabel}` : ''}`,
+          details: {
+            items: cart.map(item => ({
+              name: item.name,
+              quantity: item.quantity,
+              price: item.price,
+              category: item.category
+            })),
+            saleId: newSaleId,
+            note: note,
+            customerId: selectedCustomerId,
+            ...(isMixed ? { mixed: true, breakdown: paymentParts } : {})
+          }
+        });
+      }
 
       // 6. Background sync to maintain perfect state without freezing UI
       useInventoryStore.getState().fetchProducts().catch(console.error);
@@ -442,7 +552,7 @@ const POS: React.FC = () => {
           saleId: targetSaleId,
           productId: item.id,
           quantity: Number(item.quantity),
-          price: Number(item.price),
+          price: Number(getItemPrice(item)),
           costPrice: Number(item.costPrice)
         })));
 
@@ -474,7 +584,7 @@ const POS: React.FC = () => {
         type: 'VENTA',
         amount: total,
         profit: profit,
-        method: 'TRANSFERENCIA',
+        method: 'MERCADOPAGO',
         description: `Venta QR MP ${targetSaleId.substring(0, 8)} ${customerName ? `(Cliente: ${customerName})` : ''} ${note ? '- ' + note : ''}`,
         details: {
           items: cart.map(item => ({
@@ -498,6 +608,32 @@ const POS: React.FC = () => {
     }
   };
 
+  const validatePaymentSelection = (): string | null => {
+    if (paymentMethod === 'MIXTO') {
+      if (splitItems.length === 0) {
+        return 'Ingresa al menos un importe en el pago mixto.';
+      }
+      if (Math.abs(splitTotal - total) > 0.05) {
+        const missing = Math.max(0, total - splitTotal);
+        const excess = Math.max(0, splitTotal - total);
+        return `El pago mixto debe sumar $${total.toLocaleString()}. Asignado: $${splitTotal.toLocaleString()}` +
+          (missing > 0 ? ` (faltan $${missing.toLocaleString()})` : ` (sobran $${excess.toLocaleString()})`) + '.';
+      }
+      if (splitCredit > 0 && !selectedCustomerId) {
+        return 'Selecciona un cliente para la parte pagada con Cuenta Corriente.';
+      }
+      if (splitCash > 0 && Number(amountPaid) > 0 && Number(amountPaid) < splitCash) {
+        return 'El efectivo recibido es menor a la parte asignada en efectivo.';
+      }
+    }
+
+    if (paymentMethod === 'CUENTA_CORRIENTE' && !selectedCustomerId) {
+      return 'Debes seleccionar un cliente para cobrar con Cuenta Corriente.';
+    }
+
+    return null;
+  };
+
   const handleFinishSale = async () => {
     if (isSubmitting) return;
 
@@ -506,8 +642,9 @@ const POS: React.FC = () => {
       return;
     }
 
-    if (paymentMethod === 'CUENTA_CORRIENTE' && !selectedCustomerId) {
-      alert('Debes seleccionar un cliente para cobrar con Cuenta Corriente.');
+    const paymentError = validatePaymentSelection();
+    if (paymentError) {
+      alert(paymentError);
       return;
     }
 
@@ -624,6 +761,8 @@ const POS: React.FC = () => {
     setMpQrData('');
     setMpQrImage('');
     setTicketSize('80mm');
+    setPaymentMethod('EFECTIVO');
+    setSplitAmounts({ ...EMPTY_SPLIT });
   };
 
   const handlePrint = (size: '80mm' | '58mm' = '80mm') => {
@@ -645,11 +784,16 @@ const POS: React.FC = () => {
         </div>`)
       .join('');
 
-    const changeHtml = paymentMethod === 'EFECTIVO'
+    const hasCash = paymentMethod === 'EFECTIVO' || (paymentMethod === 'MIXTO' && splitCash > 0);
+    const changeHtml = hasCash
       ? `<div style="display:flex;justify-content:space-between;font-weight:bold;font-size:${fontSize};padding-right:2px;">
            <span>VUELTO</span><span>$${change.toLocaleString()}</span>
          </div>`
       : '';
+
+    const paymentRowsHtml = paymentLines
+      .map(line => `<div class="row"><span>PAGO (${line.label.toUpperCase()})</span><span>$${line.amount.toLocaleString()}</span></div>`)
+      .join('');
 
     const html = `<!DOCTYPE html>
 <html>
@@ -697,7 +841,7 @@ const POS: React.FC = () => {
 
   <div class="border-t">
     <div class="total-row"><span>TOTAL</span><span>$${total.toLocaleString()}</span></div>
-    <div class="row"><span>PAGO (${paymentMethod})</span><span>$${Number(amountPaid) || total}</span></div>
+    ${paymentRowsHtml}
     ${changeHtml}
   </div>
 
@@ -763,11 +907,13 @@ const POS: React.FC = () => {
             <span>TOTAL</span>
             <span>${total.toLocaleString()}</span>
           </div>
-          <div className="flex justify-between text-xs pr-1">
-            <span>PAGO ({paymentMethod})</span>
-            <span>${Number(amountPaid) || total}</span>
-          </div>
-          {paymentMethod === 'EFECTIVO' && (
+          {paymentLines.map((line, index) => (
+            <div key={index} className="flex justify-between text-xs pr-1">
+              <span>PAGO ({line.label})</span>
+              <span>${line.amount.toLocaleString()}</span>
+            </div>
+          ))}
+          {(paymentMethod === 'EFECTIVO' || (paymentMethod === 'MIXTO' && splitCash > 0)) && (
             <div className="flex justify-between font-bold pr-1">
               <span>VUELTO</span>
               <span>${change.toLocaleString()}</span>
@@ -975,15 +1121,10 @@ const POS: React.FC = () => {
                 </div>
                 {item.unit === 'KILO' || item.unit === 'LITRO' ? (
                   <div className="flex items-center gap-1 bg-white dark:bg-slate-900 p-1.5 rounded-xl border border-slate-100 dark:border-slate-800">
-                    <input 
-                      type="number"
-                      min="1"
-                      step="10"
-                      value={Math.round(item.quantity * 1000)}
-                      onChange={(e) => {
-                        const val = parseFloat(e.target.value) || 0;
-                        updateQuantityDirect(item.id, val / 1000);
-                      }}
+                    <QuantityInput
+                      value={item.quantity}
+                      unit={item.unit}
+                      onChange={(qty) => updateQuantityDirect(item.id, qty)}
                       className="w-16 bg-transparent text-right font-black text-sm outline-none border-b border-dashed border-slate-300 focus:border-blue-500"
                     />
                     <span className="text-[10px] font-bold text-slate-400 pr-1">
@@ -993,15 +1134,10 @@ const POS: React.FC = () => {
                 ) : (
                   <div className="flex items-center gap-2 bg-white dark:bg-slate-900 p-1 rounded-xl border border-slate-100 dark:border-slate-800">
                     <button onClick={() => updateQuantity(item.id, -1)} className="p-1 text-slate-400 hover:text-blue-600"><Minus size={16} /></button>
-                    <input 
-                      type="number"
-                      min="1"
-                      step="1"
+                    <QuantityInput
                       value={item.quantity}
-                      onChange={(e) => {
-                        const val = parseInt(e.target.value, 10) || 1;
-                        updateQuantityDirect(item.id, Math.max(1, val));
-                      }}
+                      unit={item.unit}
+                      onChange={(qty) => updateQuantityDirect(item.id, qty)}
                       className="w-8 bg-transparent text-center font-black text-sm outline-none"
                     />
                     <button onClick={() => updateQuantity(item.id, 1)} className="p-1 text-slate-400 hover:text-blue-600"><Plus size={16} /></button>
@@ -1101,15 +1237,10 @@ const POS: React.FC = () => {
                   </div>
                   {item.unit === 'KILO' || item.unit === 'LITRO' ? (
                     <div className="flex items-center gap-1 bg-white dark:bg-slate-900 p-1.5 rounded-xl border border-slate-100 dark:border-slate-800">
-                      <input 
-                        type="number"
-                        min="1"
-                        step="10"
-                        value={Math.round(item.quantity * 1000)}
-                        onChange={(e) => {
-                          const val = parseFloat(e.target.value) || 0;
-                          updateQuantityDirect(item.id, val / 1000);
-                        }}
+                      <QuantityInput
+                        value={item.quantity}
+                        unit={item.unit}
+                        onChange={(qty) => updateQuantityDirect(item.id, qty)}
                         className="w-16 bg-transparent text-right font-black text-sm outline-none border-b border-dashed border-slate-300 focus:border-blue-500"
                       />
                       <span className="text-[10px] font-bold text-slate-400 pr-1">
@@ -1119,15 +1250,10 @@ const POS: React.FC = () => {
                   ) : (
                     <div className="flex items-center gap-2 bg-white dark:bg-slate-900 p-1 rounded-xl border border-slate-100 dark:border-slate-800">
                       <button onClick={() => updateQuantity(item.id, -1)} className="p-1 text-slate-400 hover:text-blue-600"><Minus size={16} /></button>
-                      <input 
-                        type="number"
-                        min="1"
-                        step="1"
+                      <QuantityInput
                         value={item.quantity}
-                        onChange={(e) => {
-                          const val = parseInt(e.target.value, 10) || 1;
-                          updateQuantityDirect(item.id, Math.max(1, val));
-                        }}
+                        unit={item.unit}
+                        onChange={(qty) => updateQuantityDirect(item.id, qty)}
                         className="w-8 bg-transparent text-center font-black text-sm outline-none"
                       />
                       <button onClick={() => updateQuantity(item.id, 1)} className="p-1 text-slate-400 hover:text-blue-600"><Plus size={16} /></button>
@@ -1179,14 +1305,15 @@ const POS: React.FC = () => {
                     <h2 className="text-2xl font-black text-slate-900 dark:text-white">Finalizar Venta</h2>
                     <button onClick={() => setIsCheckoutOpen(false)} className="p-2 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-full"><X size={24}/></button>
                   </div>
-                  <div className="grid grid-cols-2 md:grid-cols-5 gap-2">
-                    <PaymentMethodBtn active={paymentMethod === 'EFECTIVO'} onClick={() => setPaymentMethod('EFECTIVO')} icon={<Banknote size={24}/>} label="Efectivo" />
-                    <PaymentMethodBtn active={paymentMethod === 'TRANSFERENCIA'} onClick={() => setPaymentMethod('TRANSFERENCIA')} icon={<SendHorizontal size={24}/>} label="Transf." />
-                    <PaymentMethodBtn active={paymentMethod === 'DEBITO'} onClick={() => setPaymentMethod('DEBITO')} icon={<CreditCard size={24}/>} label="Débito" />
-                    <PaymentMethodBtn active={paymentMethod === 'MERCADOPAGO'} onClick={() => setPaymentMethod('MERCADOPAGO')} icon={<QrCode size={24} className="text-[#009EE3]" />} label="Pago con QR" />
+                  <div className="grid grid-cols-2 md:grid-cols-3 gap-2">
+                    <PaymentMethodBtn active={paymentMethod === 'EFECTIVO'} onClick={() => selectPaymentMethod('EFECTIVO')} icon={<Banknote size={24}/>} label="Efectivo" />
+                    <PaymentMethodBtn active={paymentMethod === 'TRANSFERENCIA'} onClick={() => selectPaymentMethod('TRANSFERENCIA')} icon={<SendHorizontal size={24}/>} label="Transf." />
+                    <PaymentMethodBtn active={paymentMethod === 'DEBITO'} onClick={() => selectPaymentMethod('DEBITO')} icon={<CreditCard size={24}/>} label="Débito" />
+                    <PaymentMethodBtn active={paymentMethod === 'MERCADOPAGO'} onClick={() => selectPaymentMethod('MERCADOPAGO')} icon={<QrCode size={24} className="text-[#009EE3]" />} label="Pago con QR" />
                     {isStandardOrPro && (
-                      <PaymentMethodBtn active={paymentMethod === 'CUENTA_CORRIENTE'} onClick={() => setPaymentMethod('CUENTA_CORRIENTE')} icon={<UserPlus size={24}/>} label="Cta. Cte" />
+                      <PaymentMethodBtn active={paymentMethod === 'CUENTA_CORRIENTE'} onClick={() => selectPaymentMethod('CUENTA_CORRIENTE')} icon={<UserPlus size={24}/>} label="Cta. Cte" />
                     )}
+                    <PaymentMethodBtn active={paymentMethod === 'MIXTO'} onClick={() => selectPaymentMethod('MIXTO')} icon={<Wallet size={24}/>} label="Mixto" />
                   </div>
 
                   {paymentMethod === 'MERCADOPAGO' && (
@@ -1220,6 +1347,103 @@ const POS: React.FC = () => {
                     </div>
                   )}
 
+                  {paymentMethod === 'MIXTO' && (
+                    <div className="bg-slate-50 dark:bg-slate-800/50 p-6 rounded-[32px] border border-slate-100 dark:border-slate-800 space-y-4">
+                      <div className="flex items-start justify-between gap-3">
+                        <div>
+                          <p className="text-xs font-black uppercase tracking-widest text-slate-400">Combinar medios de pago</p>
+                          <p className="text-[11px] font-semibold text-slate-400 mt-0.5">Asigna cuánto se paga con cada medio. La suma debe ser igual al total.</p>
+                        </div>
+                        <span className={`shrink-0 text-[11px] font-black px-3 py-1.5 rounded-full ${
+                          Math.abs(splitTotal - total) < 0.05
+                            ? 'bg-emerald-500/10 text-emerald-600'
+                            : 'bg-amber-500/10 text-amber-600'
+                        }`}>
+                          Restante: ${splitRemaining.toLocaleString()}
+                        </span>
+                      </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        {SPLIT_METHODS.filter(m => m.key !== 'CUENTA_CORRIENTE' || isStandardOrPro).map(m => (
+                          <div key={m.key} className="flex items-center gap-3 bg-white dark:bg-slate-900 rounded-2xl px-4 py-3 border border-slate-200 dark:border-slate-700">
+                            <span className="text-slate-400 shrink-0">{m.icon}</span>
+                            <div className="flex-1 min-w-0">
+                              <p className="text-[10px] font-black uppercase tracking-widest text-slate-400">{m.label}</p>
+                              <div className="flex items-center gap-1">
+                                <span className="text-slate-400 font-bold">$</span>
+                                <input
+                                  type="text"
+                                  inputMode="decimal"
+                                  placeholder="0"
+                                  value={splitAmounts[m.key]}
+                                  onChange={(e) => setSplitAmount(m.key, e.target.value)}
+                                  className="w-full bg-transparent font-black text-lg text-slate-900 dark:text-white outline-none"
+                                />
+                              </div>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => setSplitAmounts(prev => ({
+                            ...prev,
+                            EFECTIVO: String(Math.round((parseMoney(prev.EFECTIVO) + splitRemaining) * 100) / 100)
+                          }))}
+                          disabled={splitRemaining <= 0}
+                          className="bg-blue-600 text-white px-3 py-1.5 rounded-xl text-[11px] font-black uppercase tracking-wider disabled:opacity-40 cursor-pointer"
+                        >
+                          Restante → Efectivo
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setSplitAmounts({ ...EMPTY_SPLIT })}
+                          className="bg-slate-200 dark:bg-slate-700 text-slate-600 dark:text-slate-300 px-3 py-1.5 rounded-xl text-[11px] font-black uppercase tracking-wider cursor-pointer"
+                        >
+                          Limpiar
+                        </button>
+                        <span className="text-[11px] font-bold text-slate-500 ml-auto">Asignado: ${splitTotal.toLocaleString()}</span>
+                      </div>
+                      <p className="text-[10px] font-semibold text-slate-400 leading-snug">
+                        En el pago mixto el QR se registra como cobro manual (el cajero confirma la acreditación), sin espera automática de Mercado Pago.
+                      </p>
+
+                      {splitCash > 0 && (
+                        <div className="grid grid-cols-2 gap-6 pt-3 border-t border-slate-200 dark:border-slate-700">
+                          <div className="space-y-2">
+                            <label className="text-sm font-bold text-slate-600 dark:text-slate-300">Recibido en efectivo:</label>
+                            <div className="relative">
+                              <span className="absolute left-4 top-3.5 text-slate-400 font-bold">$</span>
+                              <input type="number" className="w-full bg-white dark:bg-slate-900 border-2 border-slate-200 dark:border-slate-700 rounded-2xl py-3 pl-8 pr-4 font-black text-xl outline-none focus:border-blue-500" value={amountPaid} onChange={(e) => setAmountPaid(e.target.value)} placeholder={String(splitCash)} />
+                            </div>
+                          </div>
+                          <div className="space-y-2">
+                            <label className="text-sm font-bold text-slate-600 dark:text-slate-300">Vuelto:</label>
+                            <div className={`text-3xl font-black ${splitChange >= 0 ? 'text-emerald-500' : 'text-red-500'}`}>${splitChange.toLocaleString()}</div>
+                          </div>
+                        </div>
+                      )}
+
+                      {splitCredit > 0 && (
+                        <div className="space-y-2 pt-3 border-t border-slate-200 dark:border-slate-700">
+                          <label className="text-sm font-bold text-slate-600 dark:text-slate-300">Cliente para la parte en Cuenta Corriente:</label>
+                          <select
+                            value={selectedCustomerId}
+                            onChange={(e) => setSelectedCustomerId(e.target.value)}
+                            className="w-full bg-white dark:bg-slate-900 border-2 border-slate-200 dark:border-slate-700 rounded-2xl py-3 px-4 font-bold outline-none focus:border-orange-500 text-slate-900 dark:text-white"
+                          >
+                            <option value="">-- Elija un cliente --</option>
+                            {customers.map(c => (
+                              <option key={c.id} value={c.id}>{c.name} (Límite disp: ${Math.max(0, c.limit - c.debt).toLocaleString()})</option>
+                            ))}
+                          </select>
+                        </div>
+                      )}
+                    </div>
+                  )}
+
                   {paymentMethod === 'EFECTIVO' && (
                     <div className="bg-slate-50 dark:bg-slate-800/50 p-6 rounded-[32px] border border-slate-100 dark:border-slate-800 space-y-4">
                       <p className="text-xs font-black uppercase tracking-widest text-slate-400">Cálculo de Vuelto</p>
@@ -1248,7 +1472,17 @@ const POS: React.FC = () => {
                     <h3 className="text-lg font-bold text-slate-900 dark:text-white">Resumen</h3>
                     <div className="space-y-3">
                       <div className="flex justify-between text-sm text-slate-500"><span>Total Productos</span><span className="font-bold text-slate-900 dark:text-white">{cart.length}</span></div>
-                      <div className="flex justify-between text-sm text-slate-500"><span>Método</span><span className="font-bold text-blue-600">{paymentMethod}</span></div>
+                      <div className="flex justify-between text-sm text-slate-500"><span>Método</span><span className="font-bold text-blue-600">{PAYMENT_LABELS[paymentMethod]}</span></div>
+                      {paymentMethod === 'MIXTO' && splitItems.length > 0 && (
+                        <div className="space-y-1 pl-3 border-l-2 border-blue-200 dark:border-blue-500/30">
+                          {splitItems.map((item, index) => (
+                            <div key={index} className="flex justify-between text-xs text-slate-500">
+                              <span>{item.label}</span>
+                              <span className="font-bold text-slate-700 dark:text-slate-300">${item.amount.toLocaleString()}</span>
+                            </div>
+                          ))}
+                        </div>
+                      )}
                       <div className="pt-4 border-t border-slate-200 dark:border-slate-700 flex justify-between items-center"><span className="text-lg font-black text-slate-900 dark:text-white leading-none">A PAGAR</span><span className="text-3xl font-black text-blue-600">${total.toLocaleString()}</span></div>
                     </div>
                   </div>
@@ -1337,7 +1571,15 @@ const POS: React.FC = () => {
                     <p className="mt-2 opacity-75">ID: {saleId}</p>
                   </div>
                   <div className="space-y-1">{cart.map(item => (<div key={item.id} className="flex justify-between"><span>{item.quantity}x {item.name.substring(0, 20)}</span><span>${(item.price * item.quantity).toLocaleString()}</span></div>))}</div>
-                  <div className="border-t border-dashed border-slate-300 pt-4 space-y-2"><div className="flex justify-between font-black text-slate-900 dark:text-white text-sm"><span>TOTAL</span><span>${total.toLocaleString()}</span></div><div className="flex justify-between"><span>PAGO ({paymentMethod})</span><span>${Number(amountPaid) || total}</span></div>{paymentMethod === 'EFECTIVO' && (<div className="flex justify-between text-emerald-600 font-bold"><span>VUELTO</span><span>${change.toLocaleString()}</span></div>)}</div>
+                  <div className="border-t border-dashed border-slate-300 pt-4 space-y-2">
+                    <div className="flex justify-between font-black text-slate-900 dark:text-white text-sm"><span>TOTAL</span><span>${total.toLocaleString()}</span></div>
+                    {paymentLines.map((line, index) => (
+                      <div key={index} className="flex justify-between"><span>PAGO ({line.label})</span><span>${line.amount.toLocaleString()}</span></div>
+                    ))}
+                    {(paymentMethod === 'EFECTIVO' || (paymentMethod === 'MIXTO' && splitCash > 0)) && (
+                      <div className="flex justify-between text-emerald-600 font-bold"><span>VUELTO</span><span>${change.toLocaleString()}</span></div>
+                    )}
+                  </div>
                   <div className="text-center pt-4 opacity-50"><p>¡Gracias por su compra!</p><p>{new Date().toLocaleString()}</p></div>
                 </div>
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 w-full max-w-lg">
@@ -1462,6 +1704,63 @@ const POS: React.FC = () => {
 const CategoryTab = ({ label, emoji, active, onClick }: any) => (
   <button onClick={onClick} className={`flex items-center gap-2 px-6 py-3 rounded-2xl font-bold whitespace-nowrap transition-all border ${active ? 'bg-blue-600 border-blue-600 text-white shadow-lg shadow-blue-600/20 scale-[1.02]' : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 text-slate-500 dark:text-slate-400 hover:border-blue-500'}`}>{emoji && <span>{emoji}</span>}{label}</button>
 );
+
+/**
+ * Quantity field that lets the cashier clear the value and type a new one.
+ * While focused it keeps a local text draft, so deleting the "1" no longer
+ * snaps back immediately. The value is committed on blur or Enter.
+ */
+const QuantityInput = ({ value, unit, onChange, className }: {
+  value: number;
+  unit: Product['unit'];
+  onChange: (qty: number) => void;
+  className?: string;
+}) => {
+  const isWeight = unit === 'KILO' || unit === 'LITRO';
+  const toDisplay = (qty: number) => (isWeight ? String(Math.round(qty * 1000)) : String(Math.round(qty)));
+  const [draft, setDraft] = React.useState(toDisplay(value));
+  const [editing, setEditing] = React.useState(false);
+
+  React.useEffect(() => {
+    if (!editing) setDraft(toDisplay(value));
+  }, [value, editing, isWeight]);
+
+  const commit = () => {
+    setEditing(false);
+    const parsed = parseFloat(draft.replace(',', '.'));
+    if (!Number.isFinite(parsed) || parsed <= 0) {
+      setDraft(toDisplay(value));
+      return;
+    }
+    const qty = isWeight ? parsed / 1000 : Math.max(1, Math.round(parsed));
+    onChange(qty);
+    setDraft(toDisplay(qty));
+  };
+
+  return (
+    <input
+      type="text"
+      inputMode="decimal"
+      value={draft}
+      onFocus={(e) => {
+        setEditing(true);
+        e.currentTarget.select();
+      }}
+      onChange={(e) => setDraft(e.target.value.replace(/[^\d.,]/g, ''))}
+      onBlur={commit}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter') {
+          e.preventDefault();
+          e.currentTarget.blur();
+        } else if (e.key === 'Escape') {
+          setDraft(toDisplay(value));
+          e.currentTarget.blur();
+        }
+      }}
+      className={className}
+    />
+  );
+};
 
 const PaymentMethodBtn = ({ active, onClick, icon, label }: any) => (
   <button onClick={onClick} className={`flex flex-col items-center justify-center gap-2 p-4 rounded-[32px] border-2 transition-all ${active ? 'bg-blue-600 border-blue-600 text-white shadow-xl shadow-blue-600/20 scale-[1.02]' : 'bg-slate-50 dark:bg-slate-800 border-transparent text-slate-500 hover:border-blue-300'}`}>{icon}<span className="font-bold text-sm">{label}</span></button>
