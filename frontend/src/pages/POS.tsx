@@ -18,7 +18,8 @@ import {
   QrCode,
   Loader2,
   Scale,
-  Wallet
+  Wallet,
+  Copy
 } from 'lucide-react';
 import { useInventoryStore } from '../store/useInventoryStore';
 import type { Product, ProductCategory } from '../store/useInventoryStore';
@@ -31,9 +32,18 @@ import AudioHelper from '../utils/audioHelper';
 import { ScaleService } from '../services/scaleService';
 import { MercadoPagoService } from '../services/mercadoPagoService';
 
+// Cada línea del carrito es independiente: permite cobrar el mismo producto
+// dos veces en una misma venta (pack a precio mayorista + suelto a minorista).
+type PriceMode = 'AUTO' | 'MINORISTA' | 'MAYORISTA';
+
 interface CartItem extends Product {
+  lineId: string;
   quantity: number;
+  priceMode: PriceMode;
 }
+
+const hasWholesalePrice = (item: CartItem) =>
+  item.wholesalePrice != null && item.wholesaleMinQty != null;
 
 type PaymentMethod =
   | 'EFECTIVO'
@@ -149,6 +159,28 @@ const POS: React.FC = () => {
     return matchesSearch && matchesCategory;
   });
 
+  const makeCartLine = (product: Product, qty: number, priceMode: PriceMode = 'AUTO'): CartItem => ({
+    ...product,
+    lineId: crypto.randomUUID(),
+    quantity: parseFloat(qty.toFixed(3)),
+    priceMode
+  });
+
+  // Escanear/tocar un producto sigue sumando a la línea existente (comportamiento actual).
+  const mergeIntoCart = (prevCart: CartItem[], product: Product, qty: number, priceMode: PriceMode = 'AUTO') => {
+    const existing =
+      prevCart.find(item => item.id === product.id && item.priceMode === 'AUTO') ||
+      prevCart.find(item => item.id === product.id);
+    if (existing) {
+      return prevCart.map(item =>
+        item.lineId === existing.lineId
+          ? { ...item, quantity: parseFloat((item.quantity + qty).toFixed(3)) }
+          : item
+      );
+    }
+    return [...prevCart, makeCartLine(product, qty, priceMode)];
+  };
+
   const addToCart = (product: Product, customQty?: number) => {
     if (!session.isOpen) {
       alert('Debes abrir la caja primero');
@@ -165,15 +197,7 @@ const POS: React.FC = () => {
         if (w > 0) {
           qty = w;
           AudioHelper.playScanBeep();
-          setCart(prevCart => {
-            const existing = prevCart.find(item => item.id === product.id);
-            if (existing) {
-              return prevCart.map(item =>
-                item.id === product.id ? { ...item, quantity: parseFloat((item.quantity + qty).toFixed(3)) } : item
-              );
-            }
-            return [...prevCart, { ...product, quantity: parseFloat(qty.toFixed(3)) }];
-          });
+          setCart(prevCart => mergeIntoCart(prevCart, product, qty));
           return;
         }
       }
@@ -184,46 +208,91 @@ const POS: React.FC = () => {
 
     const qtyToAdd = customQty ?? 1;
     AudioHelper.playScanBeep();
-    setCart(prevCart => {
-      const existing = prevCart.find(item => item.id === product.id);
-      if (existing) {
-        return prevCart.map(item => 
-          item.id === product.id ? { ...item, quantity: parseFloat((item.quantity + qtyToAdd).toFixed(3)) } : item
-        );
-      }
-      return [...prevCart, { ...product, quantity: parseFloat(qtyToAdd.toFixed(3)) }];
-    });
+    setCart(prevCart => mergeIntoCart(prevCart, product, qtyToAdd));
   };
 
-  const removeFromCart = (productId: string) => {
-    setCart(prevCart => prevCart.filter(item => item.id !== productId));
+  const removeFromCart = (lineId: string) => {
+    setCart(prevCart => prevCart.filter(item => item.lineId !== lineId));
   };
 
-  const updateQuantity = (productId: string, delta: number) => {
+  const minQtyForLine = (item: CartItem) =>
+    item.priceMode === 'MAYORISTA' && hasWholesalePrice(item)
+      ? Number(item.wholesaleMinQty)
+      : (item.unit === 'UNIDAD' ? 1 : 0.001);
+
+  const updateQuantity = (lineId: string, delta: number) => {
     setCart(prevCart => prevCart.map(item => {
-      if (item.id === productId) {
+      if (item.lineId === lineId) {
         const step = item.unit === 'UNIDAD' ? 1 : 0.1;
-        const newQty = Math.max(step, item.quantity + (delta * step));
+        const min = item.priceMode === 'MAYORISTA' && hasWholesalePrice(item)
+          ? Number(item.wholesaleMinQty)
+          : step;
+        const newQty = Math.max(min, item.quantity + (delta * step));
         return { ...item, quantity: parseFloat(newQty.toFixed(3)) };
       }
       return item;
     }));
   };
 
-  const updateQuantityDirect = (productId: string, qty: number) => {
+  const updateQuantityDirect = (lineId: string, qty: number) => {
     setCart(prevCart => prevCart.map(item => {
-      if (item.id === productId) {
-        return { ...item, quantity: parseFloat(Math.max(0.001, qty).toFixed(3)) };
+      if (item.lineId === lineId) {
+        return { ...item, quantity: parseFloat(Math.max(minQtyForLine(item), qty).toFixed(3)) };
       }
       return item;
     }));
   };
 
-  const getItemPrice = (item: CartItem) => {
-    if (item.wholesalePrice != null && item.wholesaleMinQty != null && item.quantity >= item.wholesaleMinQty) {
-      return item.wholesalePrice;
-    }
-    return item.price;
+  const getItemPrice = (item: CartItem): number => {
+    if (!hasWholesalePrice(item)) return item.price;
+    if (item.priceMode === 'MINORISTA') return item.price;
+    if (item.priceMode === 'MAYORISTA') return Number(item.wholesalePrice);
+    return item.quantity >= Number(item.wholesaleMinQty) ? Number(item.wholesalePrice) : item.price;
+  };
+
+  const lineIsWholesale = (item: CartItem) => hasWholesalePrice(item) && getItemPrice(item) !== item.price;
+
+  // Un mismo producto puede estar en varias líneas (pack + suelto): el stock
+  // debe descontarse por producto, no por línea.
+  const totalQtyForProduct = (productId: string) =>
+    cart.filter(item => item.id === productId).reduce((sum, item) => sum + item.quantity, 0);
+
+  // Duplica la línea justo debajo para poder cobrar el mismo producto con el otro
+  // tipo de precio: si estaba en mayorista crea una línea suelta (minorista, 1 ud)
+  // y si estaba en minorista crea una línea pack (mayorista, cantidad mínima).
+  const duplicateCartLine = (item: CartItem) => {
+    const wholesaleNow = lineIsWholesale(item);
+    const nextMode: PriceMode = wholesaleNow ? 'MINORISTA' : 'MAYORISTA';
+    const qty = nextMode === 'MAYORISTA' && hasWholesalePrice(item)
+      ? Math.max(1, Number(item.wholesaleMinQty))
+      : 1;
+
+    setCart(prevCart => {
+      const index = prevCart.findIndex(i => i.lineId === item.lineId);
+      if (index < 0) return prevCart;
+      const copy: CartItem = {
+        ...item,
+        lineId: crypto.randomUUID(),
+        quantity: parseFloat(qty.toFixed(3)),
+        priceMode: hasWholesalePrice(item) ? nextMode : 'AUTO'
+      };
+      const next = [...prevCart];
+      next.splice(index + 1, 0, copy);
+      return next;
+    });
+    AudioHelper.playScanBeep();
+  };
+
+  // Cambia el precio de esa línea específica sin afectar a las demás.
+  const toggleLinePriceMode = (lineId: string) => {
+    setCart(prevCart => prevCart.map(item => {
+      if (item.lineId !== lineId || !hasWholesalePrice(item)) return item;
+      const nextMode: PriceMode = lineIsWholesale(item) ? 'MINORISTA' : 'MAYORISTA';
+      const qty = nextMode === 'MAYORISTA'
+        ? Math.max(item.quantity, Number(item.wholesaleMinQty))
+        : item.quantity;
+      return { ...item, priceMode: nextMode, quantity: parseFloat(qty.toFixed(3)) };
+    }));
   };
 
   const total = cart.reduce((sum, item) => sum + (getItemPrice(item) * item.quantity), 0);
@@ -379,8 +448,8 @@ const POS: React.FC = () => {
       // 2. Optimistic UI update: reduce stock immediately in memory
       useInventoryStore.setState((state) => ({
         products: state.products.map(p => {
-          const cartItem = cart.find(c => c.id === p.id);
-          return cartItem ? { ...p, stock: Math.max(0, p.stock - cartItem.quantity) } : p;
+          const qty = totalQtyForProduct(p.id);
+          return qty > 0 ? { ...p, stock: Math.max(0, p.stock - qty) } : p;
         })
       }));
 
@@ -422,13 +491,15 @@ const POS: React.FC = () => {
           costPrice: Number(item.costPrice)
         })));
 
-      const stockUpdatePromises = cart.map((item) => {
-        const localProd = products.find(p => p.id === item.id);
-        const currentStock = localProd ? localProd.stock : item.stock;
+      const productIds = Array.from(new Set(cart.map(item => item.id)));
+      const stockUpdatePromises = productIds.map((productId) => {
+        const localProd = products.find(p => p.id === productId);
+        const fallbackProd = cart.find(item => item.id === productId);
+        const currentStock = localProd ? localProd.stock : (fallbackProd?.stock ?? 0);
         return supabase
           .from('Product')
-          .update({ stock: Math.max(0, currentStock - item.quantity) })
-          .eq('id', item.id);
+          .update({ stock: Math.max(0, currentStock - totalQtyForProduct(productId)) })
+          .eq('id', productId);
       });
 
       const customerUpdatePromise = (creditPart > 0 && selectedCustomerId)
@@ -492,7 +563,8 @@ const POS: React.FC = () => {
             items: cart.map(item => ({
               name: item.name,
               quantity: item.quantity,
-              price: item.price,
+              price: getItemPrice(item),
+              priceMode: item.priceMode,
               category: item.category
             })),
             saleId: newSaleId,
@@ -534,8 +606,8 @@ const POS: React.FC = () => {
       // 1. Optimistic local stock update
       useInventoryStore.setState((state) => ({
         products: state.products.map(p => {
-          const cartItem = cart.find(c => c.id === p.id);
-          return cartItem ? { ...p, stock: Math.max(0, p.stock - cartItem.quantity) } : p;
+          const qty = totalQtyForProduct(p.id);
+          return qty > 0 ? { ...p, stock: Math.max(0, p.stock - qty) } : p;
         })
       }));
 
@@ -556,13 +628,15 @@ const POS: React.FC = () => {
           costPrice: Number(item.costPrice)
         })));
 
-      const stockPromises = cart.map((item) => {
-        const localProd = products.find(p => p.id === item.id);
-        const currentStock = localProd ? localProd.stock : item.stock;
+      const productIds = Array.from(new Set(cart.map(item => item.id)));
+      const stockPromises = productIds.map((productId) => {
+        const localProd = products.find(p => p.id === productId);
+        const fallbackProd = cart.find(item => item.id === productId);
+        const currentStock = localProd ? localProd.stock : (fallbackProd?.stock ?? 0);
         return supabase
           .from('Product')
-          .update({ stock: Math.max(0, currentStock - item.quantity) })
-          .eq('id', item.id);
+          .update({ stock: Math.max(0, currentStock - totalQtyForProduct(productId)) })
+          .eq('id', productId);
       });
 
       await Promise.all([saleUpdatePromise, itemsPromise, ...stockPromises]);
@@ -590,7 +664,8 @@ const POS: React.FC = () => {
           items: cart.map(item => ({
             name: item.name,
             quantity: item.quantity,
-            price: item.price,
+            price: getItemPrice(item),
+            priceMode: item.priceMode,
             category: item.category
           })),
           saleId: targetSaleId,
@@ -692,6 +767,13 @@ const POS: React.FC = () => {
           setMpQrData(mp.fixedQrData);
         }
 
+        const mpItems = cart.map(item => ({
+          id: item.id,
+          name: item.name,
+          price: getItemPrice(item),
+          quantity: item.quantity
+        }));
+
         if (token) {
           // 2. If user ID & POS are configured, send order to in-store POS (desk printed QR)
           const externalPos = mp.externalPosId || mp.posId;
@@ -702,7 +784,7 @@ const POS: React.FC = () => {
               externalPosId: externalPos,
               saleId: pendingSaleId,
               total,
-              items: cart
+              items: mpItems
             });
           }
 
@@ -711,7 +793,7 @@ const POS: React.FC = () => {
             token,
             saleId: pendingSaleId,
             total,
-            items: cart
+            items: mpItems
           });
 
           if (prefRes.success && prefRes.initPoint) {
@@ -779,7 +861,7 @@ const POS: React.FC = () => {
     const itemsHtml = cart
       .map(item => `
         <div style="display:flex;justify-content:space-between;font-size:${fontSize};margin-bottom:3px;gap:4px;">
-          <span style="overflow:hidden;white-space:nowrap;text-overflow:ellipsis;padding-right:2px;">${item.quantity}x ${item.name.substring(0, maxChars)}</span>
+          <span style="overflow:hidden;white-space:nowrap;text-overflow:ellipsis;padding-right:2px;">${item.quantity}x ${item.name.substring(0, maxChars)}${lineIsWholesale(item) ? ' (Mayor)' : ''}</span>
           <span style="white-space:nowrap;font-weight:bold;text-align:right;padding-right:2px;">$${(getItemPrice(item) * item.quantity).toLocaleString()}</span>
         </div>`)
       .join('');
@@ -876,6 +958,91 @@ const POS: React.FC = () => {
     };
   };
 
+  // Fila reutilizable para el carrito de escritorio y el cajón móvil.
+  const renderCartItem = (item: CartItem) => {
+    const canTogglePrice = hasWholesalePrice(item);
+    const wholesaleLine = lineIsWholesale(item);
+
+    return (
+      <div key={item.lineId} className="flex items-center gap-2 p-3 bg-slate-50 dark:bg-slate-800/50 rounded-2xl border border-slate-100 dark:border-slate-800">
+        <div className="w-10 h-10 bg-white dark:bg-slate-800 rounded-xl flex items-center justify-center text-xl shadow-sm shrink-0">
+          {CATEGORY_EMOJIS[item.category]}
+        </div>
+        <div className="flex-1 min-w-0">
+          <p className="font-bold text-slate-900 dark:text-white truncate text-sm">{item.name}</p>
+          <p className="text-slate-400 text-xs font-semibold">
+            {item.unit === 'KILO'
+              ? `${Math.round(item.quantity * 1000)}g x $${getItemPrice(item).toLocaleString()}/Kg`
+              : item.unit === 'LITRO'
+                ? `${Math.round(item.quantity * 1000)}cc x $${getItemPrice(item).toLocaleString()}/L`
+                : `${item.quantity} Ud x $${getItemPrice(item).toLocaleString()}/Ud`}
+          </p>
+          <div className="flex items-center gap-1.5 flex-wrap mt-0.5">
+            <p className="text-blue-600 font-black text-sm">
+              ${(getItemPrice(item) * item.quantity).toLocaleString()}
+            </p>
+            {canTogglePrice && (
+              <button
+                type="button"
+                onClick={() => toggleLinePriceMode(item.lineId)}
+                title="Cambiar esta línea entre precio minorista y mayorista"
+                className={`px-1.5 py-0.5 rounded-md text-[9px] font-black uppercase tracking-tighter border cursor-pointer transition-colors ${
+                  wholesaleLine
+                    ? 'bg-blue-50 dark:bg-blue-500/10 text-blue-600 dark:text-blue-400 border-blue-200 dark:border-blue-500/20'
+                    : 'bg-white dark:bg-slate-900 text-slate-500 border-slate-200 dark:border-slate-700 hover:text-blue-600'
+                }`}
+              >
+                {wholesaleLine ? 'Mayor ⇄' : 'Menor ⇄'}
+              </button>
+            )}
+          </div>
+        </div>
+        <div className="flex items-center gap-1 shrink-0">
+          {item.unit === 'KILO' || item.unit === 'LITRO' ? (
+            <div className="flex items-center gap-1 bg-white dark:bg-slate-900 p-1.5 rounded-xl border border-slate-100 dark:border-slate-800">
+              <QuantityInput
+                value={item.quantity}
+                unit={item.unit}
+                onChange={(qty) => updateQuantityDirect(item.lineId, qty)}
+                className="w-14 bg-transparent text-right font-black text-sm outline-none border-b border-dashed border-slate-300 focus:border-blue-500"
+              />
+              <span className="text-[10px] font-bold text-slate-400 pr-0.5">
+                {item.unit === 'KILO' ? 'g' : 'cc'}
+              </span>
+            </div>
+          ) : (
+            <div className="flex items-center gap-0.5 bg-white dark:bg-slate-900 p-1 rounded-xl border border-slate-100 dark:border-slate-800">
+              <button onClick={() => updateQuantity(item.lineId, -1)} className="p-1 text-slate-400 hover:text-blue-600"><Minus size={15} /></button>
+              <QuantityInput
+                value={item.quantity}
+                unit={item.unit}
+                onChange={(qty) => updateQuantityDirect(item.lineId, qty)}
+                className="w-7 bg-transparent text-center font-black text-sm outline-none"
+              />
+              <button onClick={() => updateQuantity(item.lineId, 1)} className="p-1 text-slate-400 hover:text-blue-600"><Plus size={15} /></button>
+            </div>
+          )}
+          <button
+            type="button"
+            onClick={() => duplicateCartLine(item)}
+            title="Duplicar producto en la venta (pack mayorista + suelto minorista)"
+            className="p-1.5 text-slate-400 hover:text-indigo-600 dark:hover:text-indigo-400 cursor-pointer"
+          >
+            <Copy size={15} />
+          </button>
+          <button
+            type="button"
+            onClick={() => removeFromCart(item.lineId)}
+            title="Quitar esta línea"
+            className="p-1.5 text-slate-300 hover:text-red-500 cursor-pointer"
+          >
+            <Trash2 size={16} />
+          </button>
+        </div>
+      </div>
+    );
+  };
+
   return (
     <div className="h-[calc(100vh-64px)] flex flex-col md:flex-row overflow-hidden bg-slate-50 dark:bg-slate-950 print:bg-white relative">
       {/* Print-only Ticket Wrapper */}
@@ -896,8 +1063,8 @@ const POS: React.FC = () => {
         </div>
         <div className="space-y-1 mb-3">
           {cart.map(item => (
-            <div key={item.id} className="flex justify-between text-xs gap-1">
-              <span className="truncate pr-1">{item.quantity}x {item.name.substring(0, ticketSize === '58mm' ? 13 : 20)}</span>
+            <div key={item.lineId} className="flex justify-between text-xs gap-1">
+              <span className="truncate pr-1">{item.quantity}x {item.name.substring(0, ticketSize === '58mm' ? 13 : 20)}{lineIsWholesale(item) ? ' (Mayor)' : ''}</span>
               <span className="whitespace-nowrap font-bold pr-1">${(getItemPrice(item) * item.quantity).toLocaleString()}</span>
             </div>
           ))}
@@ -1095,57 +1262,7 @@ const POS: React.FC = () => {
               <p className="font-bold text-lg text-slate-400">Escanee productos para empezar</p>
             </div>
           ) : (
-            cart.map(item => (
-              <div key={item.id} className="flex items-center gap-4 p-3 bg-slate-50 dark:bg-slate-800/50 rounded-2xl border border-slate-100 dark:border-slate-800">
-                <div className="w-10 h-10 bg-white dark:bg-slate-800 rounded-xl flex items-center justify-center text-xl shadow-sm">
-                  {CATEGORY_EMOJIS[item.category]}
-                </div>
-                <div className="flex-1 min-w-0">
-                  <p className="font-bold text-slate-900 dark:text-white truncate text-sm">{item.name}</p>
-                  <p className="text-slate-400 text-xs font-semibold">
-                    {item.unit === 'KILO' 
-                      ? `${Math.round(item.quantity * 1000)}g x $${getItemPrice(item).toLocaleString()}/Kg` 
-                      : item.unit === 'LITRO' 
-                        ? `${Math.round(item.quantity * 1000)}cc x $${getItemPrice(item).toLocaleString()}/L` 
-                        : `${item.quantity} Ud x $${getItemPrice(item).toLocaleString()}/Ud`
-                    }
-                  </p>
-                  <p className="text-blue-600 font-black text-sm flex items-center gap-1.5">
-                    ${(getItemPrice(item) * item.quantity).toLocaleString()}
-                    {item.wholesalePrice != null && item.wholesaleMinQty != null && item.quantity >= item.wholesaleMinQty && (
-                      <span className="bg-blue-50 dark:bg-blue-500/10 text-blue-600 dark:text-blue-400 px-1.5 py-0.5 rounded-md text-[9px] font-black uppercase tracking-tighter">
-                        Mayor
-                      </span>
-                    )}
-                  </p>
-                </div>
-                {item.unit === 'KILO' || item.unit === 'LITRO' ? (
-                  <div className="flex items-center gap-1 bg-white dark:bg-slate-900 p-1.5 rounded-xl border border-slate-100 dark:border-slate-800">
-                    <QuantityInput
-                      value={item.quantity}
-                      unit={item.unit}
-                      onChange={(qty) => updateQuantityDirect(item.id, qty)}
-                      className="w-16 bg-transparent text-right font-black text-sm outline-none border-b border-dashed border-slate-300 focus:border-blue-500"
-                    />
-                    <span className="text-[10px] font-bold text-slate-400 pr-1">
-                      {item.unit === 'KILO' ? 'g' : 'cc'}
-                    </span>
-                  </div>
-                ) : (
-                  <div className="flex items-center gap-2 bg-white dark:bg-slate-900 p-1 rounded-xl border border-slate-100 dark:border-slate-800">
-                    <button onClick={() => updateQuantity(item.id, -1)} className="p-1 text-slate-400 hover:text-blue-600"><Minus size={16} /></button>
-                    <QuantityInput
-                      value={item.quantity}
-                      unit={item.unit}
-                      onChange={(qty) => updateQuantityDirect(item.id, qty)}
-                      className="w-8 bg-transparent text-center font-black text-sm outline-none"
-                    />
-                    <button onClick={() => updateQuantity(item.id, 1)} className="p-1 text-slate-400 hover:text-blue-600"><Plus size={16} /></button>
-                  </div>
-                )}
-                <button onClick={() => removeFromCart(item.id)} className="p-2 text-slate-300 hover:text-red-500"><Trash2 size={18} /></button>
-              </div>
-            ))
+            cart.map(renderCartItem)
           )}
         </div>
 
@@ -1211,57 +1328,7 @@ const POS: React.FC = () => {
             </div>
 
             <div className="flex-1 overflow-y-auto p-4 space-y-3">
-              {cart.map(item => (
-                <div key={item.id} className="flex items-center gap-4 p-3 bg-slate-50 dark:bg-slate-800/50 rounded-2xl border border-slate-100 dark:border-slate-800">
-                  <div className="w-10 h-10 bg-white dark:bg-slate-800 rounded-xl flex items-center justify-center text-xl shadow-sm">
-                    {CATEGORY_EMOJIS[item.category]}
-                  </div>
-                  <div className="flex-1 min-w-0">
-                    <p className="font-bold text-slate-900 dark:text-white truncate text-sm">{item.name}</p>
-                    <p className="text-slate-400 text-xs font-semibold">
-                      {item.unit === 'KILO' 
-                        ? `${Math.round(item.quantity * 1000)}g x $${getItemPrice(item).toLocaleString()}/Kg` 
-                        : item.unit === 'LITRO' 
-                          ? `${Math.round(item.quantity * 1000)}cc x $${getItemPrice(item).toLocaleString()}/L` 
-                          : `${item.quantity} Ud x $${getItemPrice(item).toLocaleString()}/Ud`
-                      }
-                    </p>
-                    <p className="text-blue-600 font-black text-sm flex items-center gap-1.5">
-                      ${(getItemPrice(item) * item.quantity).toLocaleString()}
-                      {item.wholesalePrice != null && item.wholesaleMinQty != null && item.quantity >= item.wholesaleMinQty && (
-                        <span className="bg-blue-50 dark:bg-blue-500/10 text-blue-600 dark:text-blue-400 px-1.5 py-0.5 rounded-md text-[9px] font-black uppercase tracking-tighter">
-                          Mayor
-                        </span>
-                      )}
-                    </p>
-                  </div>
-                  {item.unit === 'KILO' || item.unit === 'LITRO' ? (
-                    <div className="flex items-center gap-1 bg-white dark:bg-slate-900 p-1.5 rounded-xl border border-slate-100 dark:border-slate-800">
-                      <QuantityInput
-                        value={item.quantity}
-                        unit={item.unit}
-                        onChange={(qty) => updateQuantityDirect(item.id, qty)}
-                        className="w-16 bg-transparent text-right font-black text-sm outline-none border-b border-dashed border-slate-300 focus:border-blue-500"
-                      />
-                      <span className="text-[10px] font-bold text-slate-400 pr-1">
-                        {item.unit === 'KILO' ? 'g' : 'cc'}
-                      </span>
-                    </div>
-                  ) : (
-                    <div className="flex items-center gap-2 bg-white dark:bg-slate-900 p-1 rounded-xl border border-slate-100 dark:border-slate-800">
-                      <button onClick={() => updateQuantity(item.id, -1)} className="p-1 text-slate-400 hover:text-blue-600"><Minus size={16} /></button>
-                      <QuantityInput
-                        value={item.quantity}
-                        unit={item.unit}
-                        onChange={(qty) => updateQuantityDirect(item.id, qty)}
-                        className="w-8 bg-transparent text-center font-black text-sm outline-none"
-                      />
-                      <button onClick={() => updateQuantity(item.id, 1)} className="p-1 text-slate-400 hover:text-blue-600"><Plus size={16} /></button>
-                    </div>
-                  )}
-                  <button onClick={() => removeFromCart(item.id)} className="p-2 text-slate-300 hover:text-red-500"><Trash2 size={18} /></button>
-                </div>
-              ))}
+              {cart.map(renderCartItem)}
             </div>
 
             <div className="p-6 bg-slate-50 dark:bg-slate-800/30 border-t border-slate-200 dark:border-slate-800 space-y-4 pb-24">
@@ -1570,7 +1637,12 @@ const POS: React.FC = () => {
                     )}
                     <p className="mt-2 opacity-75">ID: {saleId}</p>
                   </div>
-                  <div className="space-y-1">{cart.map(item => (<div key={item.id} className="flex justify-between"><span>{item.quantity}x {item.name.substring(0, 20)}</span><span>${(item.price * item.quantity).toLocaleString()}</span></div>))}</div>
+                  <div className="space-y-1">{cart.map(item => (
+                    <div key={item.lineId} className="flex justify-between">
+                      <span>{item.quantity}x {item.name.substring(0, 20)}{lineIsWholesale(item) ? ' (Mayor)' : ''}</span>
+                      <span>${(getItemPrice(item) * item.quantity).toLocaleString()}</span>
+                    </div>
+                  ))}</div>
                   <div className="border-t border-dashed border-slate-300 pt-4 space-y-2">
                     <div className="flex justify-between font-black text-slate-900 dark:text-white text-sm"><span>TOTAL</span><span>${total.toLocaleString()}</span></div>
                     {paymentLines.map((line, index) => (
@@ -1678,15 +1750,7 @@ const POS: React.FC = () => {
                     return;
                   }
                   AudioHelper.playScanBeep();
-                  setCart(prevCart => {
-                    const existing = prevCart.find(item => item.id === weightProduct.id);
-                    if (existing) {
-                      return prevCart.map(item =>
-                        item.id === weightProduct.id ? { ...item, quantity: parseFloat((item.quantity + weightVal).toFixed(3)) } : item
-                      );
-                    }
-                    return [...prevCart, { ...weightProduct, quantity: parseFloat(weightVal.toFixed(3)) }];
-                  });
+                  setCart(prevCart => mergeIntoCart(prevCart, weightProduct, weightVal));
                   setWeightProduct(null);
                 }}
                 className="flex-1 bg-blue-600 text-white py-3.5 rounded-2xl font-bold text-sm hover:bg-blue-700 transition-all shadow-lg shadow-blue-600/20 cursor-pointer"

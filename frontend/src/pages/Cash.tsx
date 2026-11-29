@@ -606,7 +606,15 @@ const Cash: React.FC = () => {
                                                           </div>
                                                           <div>
                                                             <p className="font-bold text-xs text-slate-900 dark:text-white">{prod.name}</p>
-                                                            <p className="text-[9px] text-slate-500">Cantidad: {prod.quantity}</p>
+                                                            <p className="text-[9px] text-slate-500">
+                                                              Cantidad: {prod.quantity}
+                                                              {prod.priceMode === 'MAYORISTA' && (
+                                                                <span className="ml-1 font-black text-blue-600">· Mayor</span>
+                                                              )}
+                                                              {prod.priceMode === 'MINORISTA' && (
+                                                                <span className="ml-1 font-black text-slate-500">· Menor</span>
+                                                              )}
+                                                            </p>
                                                           </div>
                                                         </div>
                                                         <p className="font-black text-xs text-blue-600">${(prod.price * prod.quantity).toLocaleString()}</p>

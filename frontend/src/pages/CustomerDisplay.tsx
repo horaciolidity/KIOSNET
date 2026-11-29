@@ -9,6 +9,16 @@ import { useSettingsStore } from '../store/useSettingsStore';
 import { useAuthStore } from '../store/useAuthStore';
 import { Link } from 'react-router-dom';
 
+const displayPrice = (item: any): number => {
+  const hasWholesale = item?.wholesalePrice != null && item?.wholesaleMinQty != null;
+  if (!hasWholesale) return Number(item?.price) || 0;
+  if (item.priceMode === 'MINORISTA') return Number(item.price);
+  if (item.priceMode === 'MAYORISTA') return Number(item.wholesalePrice);
+  return Number(item.quantity) >= Number(item.wholesaleMinQty)
+    ? Number(item.wholesalePrice)
+    : Number(item.price);
+};
+
 const CustomerDisplay: React.FC = () => {
   const { user } = useAuthStore();
   const { businessInfo } = useSettingsStore();
@@ -72,12 +82,14 @@ const CustomerDisplay: React.FC = () => {
                 </div>
               ) : (
                 displayData.cart.map((item: any) => (
-                  <div key={item.id} className="flex justify-between items-center text-2xl font-bold border-b border-slate-700 pb-4 animate-in fade-in slide-in-from-bottom-2">
+                  <div key={item.lineId || item.id} className="flex justify-between items-center text-2xl font-bold border-b border-slate-700 pb-4 animate-in fade-in slide-in-from-bottom-2">
                     <div className="flex items-center gap-4">
                       <span className="bg-blue-600/20 text-blue-400 px-3 py-1 rounded-xl text-lg">{item.quantity}x</span>
-                      <span>{item.name}</span>
+                      <span>{item.name}{displayPrice(item) !== Number(item.price) && (
+                        <span className="ml-2 text-xs font-black text-blue-300 uppercase">Mayor</span>
+                      )}</span>
                     </div>
-                    <span>${(item.price * item.quantity).toLocaleString()}</span>
+                    <span>${(displayPrice(item) * item.quantity).toLocaleString()}</span>
                   </div>
                 ))
               )}
