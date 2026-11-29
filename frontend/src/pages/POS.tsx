@@ -1119,6 +1119,8 @@ const POS: React.FC = () => {
             <input 
               type="text" 
               placeholder="Escanear código o buscar producto..." 
+              enterKeyHint="search"
+              autoComplete="off"
               className="w-full bg-slate-50 dark:bg-slate-800 border-none rounded-2xl py-3.5 sm:py-4 pl-11 pr-12 sm:px-12 text-base sm:text-lg font-medium text-slate-900 dark:text-white focus:ring-2 focus:ring-blue-500/20 transition-all outline-none"
               value={searchTerm}
               onChange={(e) => setSearchTerm(e.target.value)}
@@ -1226,12 +1228,15 @@ const POS: React.FC = () => {
                 <h3 className="font-bold text-sm sm:text-base text-slate-900 dark:text-white line-clamp-2 h-9 sm:h-10 mb-1.5 sm:mb-2 leading-tight">
                   {product.name}
                 </h3>
-                <p className="text-base sm:text-xl font-black text-blue-600">
+                <p className="text-base sm:text-xl font-black text-blue-600 pr-7 sm:pr-0">
                   ${product.price.toLocaleString()}
                   <span className="text-[10px] sm:text-xs text-slate-400 font-medium ml-1">
                     / {product.unit === 'KILO' ? 'Kg' : product.unit === 'LITRO' ? 'L' : 'Ud'}
                   </span>
                 </p>
+                <span className="sm:hidden absolute bottom-3 right-3 w-7 h-7 rounded-full bg-blue-600 text-white flex items-center justify-center shadow-md shadow-blue-600/30">
+                  <Plus size={16} strokeWidth={3} />
+                </span>
                 {product.stock <= product.minStock && (
                   <span className="absolute top-4 right-4 flex h-2 w-2">
                     <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-orange-400 opacity-75"></span>
@@ -1313,9 +1318,16 @@ const POS: React.FC = () => {
 
       {/* Mobile Cart Drawer */}
       {isMobileCartOpen && (
-        <div className="fixed inset-0 z-50 md:hidden bg-slate-950/60 backdrop-blur-sm flex justify-end transition-opacity duration-300">
-          <div className="w-full max-w-[420px] bg-white dark:bg-slate-900 h-full flex flex-col shadow-2xl animate-in slide-in-from-right duration-300">
-            <div className="p-4 sm:p-6 border-b border-slate-100 dark:border-slate-800 flex justify-between items-center">
+        <div className="fixed inset-0 z-50 md:hidden bg-slate-950/60 backdrop-blur-sm flex items-end justify-center transition-opacity duration-300" onClick={() => setIsMobileCartOpen(false)}>
+          <div
+            className="w-full h-[85dvh] bg-white dark:bg-slate-900 rounded-t-[32px] flex flex-col shadow-2xl animate-in slide-in-from-bottom duration-300 overflow-hidden"
+            onClick={(e) => e.stopPropagation()}
+          >
+            {/* Tirador estilo bottom sheet */}
+            <div className="flex justify-center pt-2.5 pb-1 shrink-0">
+              <span className="h-1 w-10 rounded-full bg-slate-300 dark:bg-slate-700" />
+            </div>
+            <div className="px-4 pb-3 border-b border-slate-100 dark:border-slate-800 flex justify-between items-center shrink-0">
               <h2 className="text-lg sm:text-xl font-black text-slate-900 dark:text-white flex items-center gap-2">
                 <ShoppingCart size={22} className="text-blue-600" /> Venta Actual
               </h2>
@@ -1351,7 +1363,7 @@ const POS: React.FC = () => {
                     setIsMobileCartOpen(false);
                     setIsCheckoutOpen(true);
                   }}
-                  className="w-full bg-blue-600 text-white py-5 rounded-[24px] font-black text-xl hover:bg-blue-700 transition-all shadow-xl shadow-blue-600/20 disabled:opacity-50 cursor-pointer"
+                  className="w-full bg-blue-600 text-white py-4 rounded-2xl font-black text-base sm:text-xl hover:bg-blue-700 transition-all shadow-xl shadow-blue-600/20 disabled:opacity-50 cursor-pointer"
                 >
                   PAGAR AHORA
                 </button>
@@ -1363,8 +1375,8 @@ const POS: React.FC = () => {
 
       {/* Checkout Modal */}
       {isCheckoutOpen && (
-        <div className="fixed inset-0 z-[100] flex items-center justify-center p-2 sm:p-6 bg-slate-950/70 backdrop-blur-sm print:hidden">
-          <div className="bg-white dark:bg-slate-900 w-full max-w-4xl rounded-3xl sm:rounded-[40px] shadow-2xl overflow-hidden flex flex-col md:flex-row max-h-[92dvh] md:max-h-[90vh]">
+        <div className="fixed inset-0 z-[100] flex items-end sm:items-center justify-center sm:p-6 bg-slate-950/70 backdrop-blur-sm print:hidden">
+          <div className="bg-white dark:bg-slate-900 w-full h-[100dvh] sm:h-auto max-w-4xl rounded-t-3xl sm:rounded-[40px] shadow-2xl overflow-hidden flex flex-col md:flex-row max-h-[100dvh] sm:max-h-[90vh] pt-[env(safe-area-inset-top)] sm:pt-0">
             {!isFinished && !isWaitingForMP ? (
               <>
                 <div className="flex-1 p-4 sm:p-8 space-y-5 sm:space-y-8 overflow-y-auto">

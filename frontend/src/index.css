@@ -118,11 +118,27 @@
     -webkit-tap-highlight-color: transparent;
   }
 
-  /* Área táctil cómoda en pantallas chicas, sin afectar al escritorio. */
+  /* Comportamiento "app" en pantallas chicas: sin rebote, sin zoom al enfocar
+     inputs y sin retardo de doble toque. */
   @media (max-width: 767px) {
+    html,
+    body,
+    #root {
+      height: 100%;
+      overscroll-behavior: none;
+    }
+
     button,
-    [role="button"] {
-      min-height: 36px;
+    [role="button"],
+    a {
+      touch-action: manipulation;
+      -webkit-tap-highlight-color: transparent;
+    }
+
+    input,
+    select,
+    textarea {
+      font-size: 16px;
     }
   }
 }

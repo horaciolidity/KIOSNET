@@ -429,6 +429,21 @@ const Layout: React.FC<LayoutProps> = ({ children }) => {
 
   const isSuperAdmin = user?.email === 'horaciowalterortiz@gmail.com';
 
+  const routeTitle: Record<string, string> = {
+    '/dashboard': 'Inicio',
+    '/pos': 'Vender',
+    '/inventory': 'Inventario',
+    '/cash': 'Caja',
+    '/history': 'Historial',
+    '/reports': 'Reportes',
+    '/customers': 'Clientes',
+    '/settings': 'Ajustes',
+    '/billing': 'Suscripción',
+    '/display': 'Pantalla cliente',
+    '/super-admin': 'Super Admin'
+  };
+  const currentTitle = routeTitle[location.pathname] || 'KIOSNET';
+
   const menuItems = [
     { icon: <LayoutDashboard size={20} />, label: 'Dashboard', mobileLabel: 'Inicio', path: '/dashboard' },
     { icon: <ShoppingCart size={20} />, label: 'Ventas (POS)', mobileLabel: 'Vender', path: '/pos' },
@@ -607,6 +622,11 @@ const Layout: React.FC<LayoutProps> = ({ children }) => {
             <Menu size={20} />
           </button>
 
+          {/* Título de la pantalla (estilo app bar nativa) */}
+          <h1 className="md:hidden text-sm font-black text-slate-800 dark:text-white truncate max-w-[92px]">
+            {currentTitle}
+          </h1>
+
           {/* Centralized Subscription Status Banner */}
           {user && (
             <div className="flex-1 min-w-0 flex items-center justify-center max-w-xl mx-auto px-0.5 sm:px-2">
@@ -614,7 +634,8 @@ const Layout: React.FC<LayoutProps> = ({ children }) => {
                 <div className="flex items-center gap-1 sm:gap-3 bg-amber-500/10 dark:bg-amber-500/15 border border-amber-500/30 dark:border-amber-500/30 px-2 sm:px-4 py-1.5 rounded-full text-xs shadow-xs animate-in fade-in duration-300">
                   <span className="flex items-center gap-1 font-black text-[10px] sm:text-xs uppercase tracking-wider text-amber-700 dark:text-amber-400 shrink-0">
                     <Crown size={14} className="text-amber-500 shrink-0" />
-                    <span>GRATUITO</span>
+                    <span className="hidden sm:inline">GRATUITO</span>
+                    <span className="sm:hidden">FREE</span>
                   </span>
                   <span className="w-1 h-1 rounded-full bg-amber-400 hidden sm:inline-block shrink-0" />
                   <span className="font-bold text-[11px] sm:text-xs text-slate-700 dark:text-slate-200 truncate">
@@ -988,26 +1009,62 @@ const Layout: React.FC<LayoutProps> = ({ children }) => {
       {/* Interactive Tour Overlay */}
       <TourOverlay />
 
-      {/* Mobile Bottom Navigation Bar */}
-      <div className="md:hidden fixed bottom-0 left-0 right-0 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border-t border-slate-200 dark:border-slate-800 flex justify-around items-start pt-1.5 pb-[calc(6px+env(safe-area-inset-bottom))] z-40 shadow-lg">
-        {menuItems.slice(0, 5).map((item) => (
-          <Link
-            key={item.path}
-            to={item.path}
-            className={`flex flex-col items-center justify-center gap-0.5 min-w-[64px] min-h-[52px] px-2 rounded-xl transition-all ${
-              location.pathname === item.path 
-                ? 'text-blue-600 dark:text-blue-400 font-black bg-blue-50/70 dark:bg-blue-500/10'
-                : 'text-slate-500 dark:text-slate-400 font-medium'
-            }`}
-          >
-            <div className={location.pathname === item.path ? 'scale-110 transition-transform text-blue-600 dark:text-blue-400' : ''}>
-              {item.icon}
-            </div>
-            <span className="text-[10px] font-bold uppercase tracking-wide leading-none">
-              {(item as any).mobileLabel || item.label}
-            </span>
-          </Link>
-        ))}
+      {/* Mobile Bottom Navigation — estilo app Android (barra + FAB central) */}
+      <div className="md:hidden fixed bottom-0 inset-x-0 z-40 bg-white dark:bg-slate-900 border-t border-slate-200 dark:border-slate-800 shadow-[0_-4px_20px_rgba(0,0,0,0.08)] pb-[env(safe-area-inset-bottom)]">
+        <div className="h-[64px] grid grid-cols-5 items-end px-1">
+          {[
+            { path: '/dashboard', label: 'Inicio', icon: <LayoutDashboard size={21} /> },
+            { path: '/inventory', label: 'Stock', icon: <Package size={21} /> }
+          ].map(item => {
+            const active = location.pathname === item.path;
+            return (
+              <Link
+                key={item.path}
+                to={item.path}
+                className={`flex flex-col items-center justify-center gap-0.5 h-[58px] rounded-xl transition-colors ${
+                  active ? 'text-blue-600 dark:text-blue-400' : 'text-slate-500 dark:text-slate-400'
+                }`}
+              >
+                <span className={active ? 'scale-110 transition-transform' : ''}>{item.icon}</span>
+                <span className="text-[10px] font-bold uppercase tracking-wide leading-none">{item.label}</span>
+              </Link>
+            );
+          })}
+
+          {/* Botón flotante central: la acción principal (vender) siempre al alcance del pulgar */}
+          <div className="flex justify-center items-end pb-2">
+            <Link
+              to="/pos"
+              title="Vender"
+              className={`w-14 h-14 -mt-7 rounded-full flex items-center justify-center text-white shadow-lg transition-all active:scale-95 ${
+                location.pathname === '/pos'
+                  ? 'bg-blue-700 shadow-blue-700/40 ring-4 ring-blue-100 dark:ring-blue-500/20'
+                  : 'bg-blue-600 shadow-blue-600/40'
+              }`}
+            >
+              <ShoppingCart size={24} />
+            </Link>
+          </div>
+
+          {[
+            { path: '/cash', label: 'Caja', icon: <Wallet size={21} /> },
+            { path: '/history', label: 'Historial', icon: <History size={21} /> }
+          ].map(item => {
+            const active = location.pathname === item.path;
+            return (
+              <Link
+                key={item.path}
+                to={item.path}
+                className={`flex flex-col items-center justify-center gap-0.5 h-[58px] rounded-xl transition-colors ${
+                  active ? 'text-blue-600 dark:text-blue-400' : 'text-slate-500 dark:text-slate-400'
+                }`}
+              >
+                <span className={active ? 'scale-110 transition-transform' : ''}>{item.icon}</span>
+                <span className="text-[10px] font-bold uppercase tracking-wide leading-none">{item.label}</span>
+              </Link>
+            );
+          })}
+        </div>
       </div>
     </div>
   );
