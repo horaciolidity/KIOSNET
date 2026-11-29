@@ -125,12 +125,12 @@ const Cash: React.FC = () => {
   };
 
   return (
-    <div className="md:p-8 p-4 space-y-8 h-[calc(100vh-64px)] overflow-y-auto bg-slate-50 dark:bg-slate-950 scrollbar-hide">
+    <div className="md:p-8 p-3 sm:p-4 space-y-6 sm:space-y-8 h-[calc(100dvh-56px)] md:h-[calc(100vh-64px)] overflow-y-auto bg-slate-50 dark:bg-slate-950 scrollbar-hide">
 
       {/* ── Header & Main Actions ── */}
       <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-6">
         <div>
-          <h1 className="text-4xl font-black text-slate-900 dark:text-white flex items-center gap-3">
+          <h1 className="text-2xl sm:text-4xl font-black text-slate-900 dark:text-white flex items-center gap-3">
             Caja Registradora <div className={`w-3 h-3 rounded-full ${session.isOpen ? 'bg-emerald-500 animate-pulse' : 'bg-red-500'}`}></div>
           </h1>
           {session.isOpen ? (
@@ -210,7 +210,7 @@ const Cash: React.FC = () => {
       ) : (
         <>
           {/* ── Top Stats Grid ── */}
-          <div id="tour-cash-stats" className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+          <div id="tour-cash-stats" className="grid grid-cols-2 lg:grid-cols-4 gap-2 sm:gap-4">
             <StatCard 
               title="Efectivo en Caja" 
               amount={session.currentBalance} 
@@ -246,7 +246,7 @@ const Cash: React.FC = () => {
           {/* ── Payment Method Cards (detailed breakdown) ── */}
           <div>
             <h2 className="text-xs font-black uppercase tracking-widest text-slate-400 mb-4">Recaudación por Medio de Pago</h2>
-            <div id="tour-cash-payments" className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-4">
+            <div id="tour-cash-payments" className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-2 sm:gap-4">
               <PaymentCard title="Efectivo"       amount={salesCash}     icon={<Banknote size={22}/>}       colorKey="EFECTIVO" />
               <PaymentCard title="Transferencia"  amount={totalTransfers} icon={<SendHorizontal size={22}/>} colorKey="TRANSFERENCIA" />
               <PaymentCard title="Débito"         amount={totalDebit}    icon={<CreditCard size={22}/>}     colorKey="DEBITO" />

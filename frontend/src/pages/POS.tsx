@@ -1044,7 +1044,7 @@ const POS: React.FC = () => {
   };
 
   return (
-    <div className="h-[calc(100vh-64px)] flex flex-col md:flex-row overflow-hidden bg-slate-50 dark:bg-slate-950 print:bg-white relative">
+    <div className="h-[calc(100dvh-56px)] md:h-[calc(100vh-64px)] flex flex-col md:flex-row overflow-hidden bg-slate-50 dark:bg-slate-950 print:bg-white relative">
       {/* Print-only Ticket Wrapper */}
       <div className={`printable-ticket hidden print:block print:absolute print:inset-0 print:z-[200] bg-white mx-auto text-black font-mono ${
         ticketSize === '58mm' ? 'w-[58mm] pl-3 pr-4 py-2 text-[8pt]' : 'w-[80mm] pl-4 pr-6 py-4 text-[9.5pt]'
@@ -1096,8 +1096,8 @@ const POS: React.FC = () => {
       {/* Screen View */}
       <div className="flex-1 flex flex-col min-w-0 border-r border-slate-200 dark:border-slate-800 print:hidden">
         {!session.isOpen && (
-          <div className="absolute inset-0 z-50 bg-slate-950/40 backdrop-blur-md flex items-center justify-center p-6 text-center">
-            <div className="bg-white dark:bg-slate-900 p-12 rounded-[48px] shadow-2xl max-w-md space-y-6 animate-in zoom-in-95">
+          <div className="absolute inset-0 z-50 bg-slate-950/40 backdrop-blur-md flex items-center justify-center p-4 sm:p-6 text-center">
+            <div className="bg-white dark:bg-slate-900 p-6 sm:p-12 rounded-3xl sm:rounded-[48px] shadow-2xl max-w-md space-y-4 sm:space-y-6 animate-in zoom-in-95">
               <div className="w-20 h-20 bg-orange-100 dark:bg-orange-500/20 text-orange-600 rounded-full flex items-center justify-center mx-auto">
                 <AlertCircle size={40} />
               </div>
@@ -1113,13 +1113,13 @@ const POS: React.FC = () => {
           </div>
         )}
 
-        <div className="p-6 space-y-6 bg-white dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800 shadow-sm">
+        <div className="p-3 sm:p-6 space-y-3 sm:space-y-6 bg-white dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800 shadow-sm">
           <div className="relative" id="tour-pos-scanner">
-            <Search className="absolute left-4 top-3.5 text-slate-400 w-5 h-5" />
+            <Search className="absolute left-3.5 top-3 sm:left-4 sm:top-3.5 text-slate-400 w-5 h-5" />
             <input 
               type="text" 
               placeholder="Escanear código o buscar producto..." 
-              className="w-full bg-slate-50 dark:bg-slate-800 border-none rounded-2xl py-4 px-12 text-lg font-medium text-slate-900 dark:text-white focus:ring-2 focus:ring-blue-500/20 transition-all outline-none"
+              className="w-full bg-slate-50 dark:bg-slate-800 border-none rounded-2xl py-3.5 sm:py-4 pl-11 pr-12 sm:px-12 text-base sm:text-lg font-medium text-slate-900 dark:text-white focus:ring-2 focus:ring-blue-500/20 transition-all outline-none"
               value={searchTerm}
               onChange={(e) => setSearchTerm(e.target.value)}
               onKeyDown={(e) => {
@@ -1166,7 +1166,7 @@ const POS: React.FC = () => {
                 }
               }}
             />
-            <div className="absolute right-4 top-3.5 flex items-center gap-2">
+            <div className="absolute right-3 top-3 sm:right-4 sm:top-3.5 flex items-center gap-2">
               {scaleConfig?.enabled && (
                 <div 
                   onClick={async () => {
@@ -1211,24 +1211,24 @@ const POS: React.FC = () => {
           </div>
         </div>
 
-        <div className="flex-1 overflow-y-auto p-6">
-          <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-5 gap-4">
+        <div className="flex-1 overflow-y-auto p-3 sm:p-6">
+          <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-5 gap-2.5 sm:gap-4">
             {filteredProducts.map(product => (
               <button 
                 key={product.id}
                 onClick={() => addToCart(product)}
                 disabled={product.stock <= 0}
-                className={`bg-white dark:bg-slate-900 p-4 rounded-[32px] border border-slate-200 dark:border-slate-800 hover:border-blue-500 hover:shadow-xl transition-all text-left group relative overflow-hidden ${product.stock <= 0 ? 'opacity-50 grayscale cursor-not-allowed' : ''}`}
+                className={`bg-white dark:bg-slate-900 p-3 sm:p-4 rounded-3xl sm:rounded-[32px] border border-slate-200 dark:border-slate-800 hover:border-blue-500 hover:shadow-xl active:scale-[0.98] transition-all text-left group relative overflow-hidden ${product.stock <= 0 ? 'opacity-50 grayscale cursor-not-allowed' : ''}`}
               >
-                <div className="w-12 h-12 bg-slate-50 dark:bg-slate-800 rounded-2xl flex items-center justify-center text-2xl mb-4">
+                <div className="w-10 h-10 sm:w-12 sm:h-12 bg-slate-50 dark:bg-slate-800 rounded-xl sm:rounded-2xl flex items-center justify-center text-xl sm:text-2xl mb-2 sm:mb-4">
                   {CATEGORY_EMOJIS[product.category]}
                 </div>
-                <h3 className="font-bold text-slate-900 dark:text-white line-clamp-2 h-10 mb-2 leading-tight">
+                <h3 className="font-bold text-sm sm:text-base text-slate-900 dark:text-white line-clamp-2 h-9 sm:h-10 mb-1.5 sm:mb-2 leading-tight">
                   {product.name}
                 </h3>
-                <p className="text-xl font-black text-blue-600">
+                <p className="text-base sm:text-xl font-black text-blue-600">
                   ${product.price.toLocaleString()}
-                  <span className="text-xs text-slate-400 font-medium ml-1">
+                  <span className="text-[10px] sm:text-xs text-slate-400 font-medium ml-1">
                     / {product.unit === 'KILO' ? 'Kg' : product.unit === 'LITRO' ? 'L' : 'Ud'}
                   </span>
                 </p>
@@ -1294,10 +1294,10 @@ const POS: React.FC = () => {
 
       {/* Mobile Floating Cart Button */}
       {cart.length > 0 && (
-        <div className="md:hidden fixed bottom-4 left-4 right-4 z-40 animate-in fade-in slide-in-from-bottom-5">
+        <div className="md:hidden fixed bottom-[calc(72px+env(safe-area-inset-bottom))] left-3 right-3 z-40 animate-in fade-in slide-in-from-bottom-5">
           <button 
             onClick={() => setIsMobileCartOpen(true)}
-            className="w-full bg-blue-600 hover:bg-blue-700 text-white flex items-center justify-between px-6 py-4 rounded-2xl font-black text-base shadow-xl shadow-blue-600/30 cursor-pointer"
+            className="w-full bg-blue-600 hover:bg-blue-700 text-white flex items-center justify-between px-4 py-3.5 rounded-2xl font-black text-sm sm:text-base shadow-xl shadow-blue-600/30 cursor-pointer"
           >
             <div className="flex items-center gap-2.5">
               <span className="relative flex h-3 w-3">
@@ -1315,13 +1315,13 @@ const POS: React.FC = () => {
       {isMobileCartOpen && (
         <div className="fixed inset-0 z-50 md:hidden bg-slate-950/60 backdrop-blur-sm flex justify-end transition-opacity duration-300">
           <div className="w-full max-w-[420px] bg-white dark:bg-slate-900 h-full flex flex-col shadow-2xl animate-in slide-in-from-right duration-300">
-            <div className="p-6 border-b border-slate-100 dark:border-slate-800 flex justify-between items-center">
-              <h2 className="text-xl font-black text-slate-900 dark:text-white flex items-center gap-2">
-                <ShoppingCart size={24} className="text-blue-600" /> Venta Actual
+            <div className="p-4 sm:p-6 border-b border-slate-100 dark:border-slate-800 flex justify-between items-center">
+              <h2 className="text-lg sm:text-xl font-black text-slate-900 dark:text-white flex items-center gap-2">
+                <ShoppingCart size={22} className="text-blue-600" /> Venta Actual
               </h2>
               <button 
                 onClick={() => setIsMobileCartOpen(false)}
-                className="p-2 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-full text-slate-500 cursor-pointer"
+                className="p-2.5 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-full text-slate-500 cursor-pointer"
               >
                 <X size={24} />
               </button>
@@ -1331,7 +1331,7 @@ const POS: React.FC = () => {
               {cart.map(renderCartItem)}
             </div>
 
-            <div className="p-6 bg-slate-50 dark:bg-slate-800/30 border-t border-slate-200 dark:border-slate-800 space-y-4 pb-24">
+            <div className="p-4 sm:p-6 bg-slate-50 dark:bg-slate-800/30 border-t border-slate-200 dark:border-slate-800 space-y-3 sm:space-y-4 pb-[calc(16px+env(safe-area-inset-bottom))]">
               <div className="flex justify-between items-center text-slate-900 dark:text-white">
                 <span className="text-lg font-black">TOTAL</span>
                 <span className="text-3xl font-black text-blue-600 tracking-tighter">${total.toLocaleString()}</span>
@@ -1363,14 +1363,14 @@ const POS: React.FC = () => {
 
       {/* Checkout Modal */}
       {isCheckoutOpen && (
-        <div className="fixed inset-0 z-[100] flex items-center justify-center p-6 bg-slate-950/70 backdrop-blur-sm print:hidden">
-          <div className="bg-white dark:bg-slate-900 w-full max-w-4xl rounded-[40px] shadow-2xl overflow-hidden flex flex-col md:flex-row max-h-[90vh]">
+        <div className="fixed inset-0 z-[100] flex items-center justify-center p-2 sm:p-6 bg-slate-950/70 backdrop-blur-sm print:hidden">
+          <div className="bg-white dark:bg-slate-900 w-full max-w-4xl rounded-3xl sm:rounded-[40px] shadow-2xl overflow-hidden flex flex-col md:flex-row max-h-[92dvh] md:max-h-[90vh]">
             {!isFinished && !isWaitingForMP ? (
               <>
-                <div className="flex-1 p-8 space-y-8 overflow-y-auto">
+                <div className="flex-1 p-4 sm:p-8 space-y-5 sm:space-y-8 overflow-y-auto">
                   <div className="flex justify-between items-center">
-                    <h2 className="text-2xl font-black text-slate-900 dark:text-white">Finalizar Venta</h2>
-                    <button onClick={() => setIsCheckoutOpen(false)} className="p-2 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-full"><X size={24}/></button>
+                    <h2 className="text-xl sm:text-2xl font-black text-slate-900 dark:text-white">Finalizar Venta</h2>
+                    <button onClick={() => setIsCheckoutOpen(false)} className="p-2.5 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-full"><X size={22}/></button>
                   </div>
                   <div className="grid grid-cols-2 md:grid-cols-3 gap-2">
                     <PaymentMethodBtn active={paymentMethod === 'EFECTIVO'} onClick={() => selectPaymentMethod('EFECTIVO')} icon={<Banknote size={24}/>} label="Efectivo" />
@@ -1384,7 +1384,7 @@ const POS: React.FC = () => {
                   </div>
 
                   {paymentMethod === 'MERCADOPAGO' && (
-                    <div className="bg-[#009EE3]/10 p-6 rounded-[32px] border border-[#009EE3]/20 space-y-3">
+                    <div className="bg-[#009EE3]/10 p-4 sm:p-6 rounded-2xl sm:rounded-[32px] border border-[#009EE3]/20 space-y-3">
                       <div className="flex items-center gap-2 text-[#009EE3]">
                         <QrCode size={20} />
                         <p className="text-xs font-black uppercase tracking-widest">Cobro con QR Mercado Pago</p>
@@ -1396,7 +1396,7 @@ const POS: React.FC = () => {
                   )}
 
                   {paymentMethod === 'CUENTA_CORRIENTE' && (
-                    <div className="bg-orange-50 dark:bg-orange-500/10 p-6 rounded-[32px] border border-orange-100 dark:border-orange-500/20 space-y-4">
+                    <div className="bg-orange-50 dark:bg-orange-500/10 p-4 sm:p-6 rounded-2xl sm:rounded-[32px] border border-orange-100 dark:border-orange-500/20 space-y-4">
                       <p className="text-xs font-black uppercase tracking-widest text-orange-600">Cobro con Cuenta Corriente (Fiado)</p>
                       <div className="space-y-2">
                         <label className="text-sm font-bold text-slate-600 dark:text-slate-300">Seleccionar Cliente:</label>
@@ -1415,7 +1415,7 @@ const POS: React.FC = () => {
                   )}
 
                   {paymentMethod === 'MIXTO' && (
-                    <div className="bg-slate-50 dark:bg-slate-800/50 p-6 rounded-[32px] border border-slate-100 dark:border-slate-800 space-y-4">
+                    <div className="bg-slate-50 dark:bg-slate-800/50 p-4 sm:p-6 rounded-2xl sm:rounded-[32px] border border-slate-100 dark:border-slate-800 space-y-4">
                       <div className="flex items-start justify-between gap-3">
                         <div>
                           <p className="text-xs font-black uppercase tracking-widest text-slate-400">Combinar medios de pago</p>
@@ -1478,7 +1478,7 @@ const POS: React.FC = () => {
                       </p>
 
                       {splitCash > 0 && (
-                        <div className="grid grid-cols-2 gap-6 pt-3 border-t border-slate-200 dark:border-slate-700">
+                        <div className="grid grid-cols-2 gap-3 sm:gap-6 pt-3 border-t border-slate-200 dark:border-slate-700">
                           <div className="space-y-2">
                             <label className="text-sm font-bold text-slate-600 dark:text-slate-300">Recibido en efectivo:</label>
                             <div className="relative">
@@ -1512,9 +1512,9 @@ const POS: React.FC = () => {
                   )}
 
                   {paymentMethod === 'EFECTIVO' && (
-                    <div className="bg-slate-50 dark:bg-slate-800/50 p-6 rounded-[32px] border border-slate-100 dark:border-slate-800 space-y-4">
+                    <div className="bg-slate-50 dark:bg-slate-800/50 p-4 sm:p-6 rounded-2xl sm:rounded-[32px] border border-slate-100 dark:border-slate-800 space-y-4">
                       <p className="text-xs font-black uppercase tracking-widest text-slate-400">Cálculo de Vuelto</p>
-                      <div className="grid grid-cols-2 gap-6">
+                      <div className="grid grid-cols-2 gap-3 sm:gap-6">
                         <div className="space-y-2">
                           <label className="text-sm font-bold text-slate-600 dark:text-slate-300">Paga con:</label>
                           <div className="relative">
@@ -1534,7 +1534,7 @@ const POS: React.FC = () => {
                     <textarea className="w-full bg-slate-50 dark:bg-slate-800 border-none rounded-2xl p-4 text-slate-900 dark:text-white outline-none focus:ring-2 focus:ring-blue-500/10 min-h-[100px]" placeholder="Ej: Cliente habitual, pago pendiente de $10, etc..." value={note} onChange={(e) => setNote(e.target.value)}></textarea>
                   </div>
                 </div>
-                <div className="w-full md:w-[320px] bg-slate-50 dark:bg-slate-800/30 p-8 border-l border-slate-100 dark:border-slate-800 flex flex-col justify-between">
+                <div className="w-full md:w-[320px] bg-slate-50 dark:bg-slate-800/30 p-4 sm:p-8 border-t md:border-t-0 border-l-0 md:border-l border-slate-100 dark:border-slate-800 flex flex-col justify-between shrink-0">
                   <div className="space-y-6">
                     <h3 className="text-lg font-bold text-slate-900 dark:text-white">Resumen</h3>
                     <div className="space-y-3">
@@ -1553,13 +1553,13 @@ const POS: React.FC = () => {
                       <div className="pt-4 border-t border-slate-200 dark:border-slate-700 flex justify-between items-center"><span className="text-lg font-black text-slate-900 dark:text-white leading-none">A PAGAR</span><span className="text-3xl font-black text-blue-600">${total.toLocaleString()}</span></div>
                     </div>
                   </div>
-                  <button onClick={handleFinishSale} disabled={isSubmitting || (paymentMethod === 'EFECTIVO' && (Number(amountPaid) < total))} className="w-full bg-blue-600 text-white py-5 rounded-[24px] font-black text-xl hover:bg-blue-700 shadow-xl shadow-blue-600/20 transition-all active:scale-95 disabled:opacity-50 flex items-center justify-center gap-2">
+                  <button onClick={handleFinishSale} disabled={isSubmitting || (paymentMethod === 'EFECTIVO' && (Number(amountPaid) < total))} className="w-full bg-blue-600 text-white py-4 sm:py-5 rounded-2xl sm:rounded-[24px] font-black text-base sm:text-xl hover:bg-blue-700 shadow-xl shadow-blue-600/20 transition-all active:scale-95 disabled:opacity-50 flex items-center justify-center gap-2">
                     {isSubmitting ? 'PROCESANDO...' : 'CONFIRMAR'}
                   </button>
                 </div>
               </>
             ) : isWaitingForMP ? (
-              <div className="flex-1 flex flex-col items-center justify-center p-8 text-center space-y-5 bg-slate-900 text-white min-h-[520px] overflow-y-auto">
+              <div className="flex-1 flex flex-col items-center justify-center p-5 sm:p-8 text-center space-y-4 sm:space-y-5 bg-slate-900 text-white min-h-[420px] md:min-h-[520px] overflow-y-auto">
                 <div className="flex items-center gap-2">
                   <span className="text-2xl font-black text-[#009EE3] flex items-center gap-2">
                     <QrCode size={30} /> Mercado Pago QR
@@ -1574,7 +1574,7 @@ const POS: React.FC = () => {
                   <img 
                     src={mpQrImage || `https://api.qrserver.com/v1/create-qr-code/?size=250x250&data=${encodeURIComponent(mpQrData || mpInitPoint || 'https://link.mercadopago.com.ar')}`} 
                     alt="QR Mercado Pago" 
-                    className="w-[190px] h-[190px] object-contain rounded-xl"
+                    className="w-[150px] h-[150px] sm:w-[190px] sm:h-[190px] object-contain rounded-xl"
                   />
                 </div>
 
@@ -1622,10 +1622,10 @@ const POS: React.FC = () => {
                 </div>
               </div>
             ) : (
-              <div className="flex-1 flex flex-col items-center justify-center p-12 text-center space-y-8 animate-in zoom-in-95 duration-300 overflow-y-auto">
+              <div className="flex-1 flex flex-col items-center justify-center p-5 sm:p-12 text-center space-y-5 sm:space-y-8 animate-in zoom-in-95 duration-300 overflow-y-auto">
                 <div className="w-20 h-20 bg-emerald-100 dark:bg-emerald-500/20 text-emerald-600 rounded-full flex items-center justify-center shadow-lg shadow-emerald-500/20"><CheckCircle2 size={48} /></div>
                 <div><h2 className="text-3xl font-black text-slate-900 dark:text-white mb-2">¡Venta Exitosa!</h2><p className="text-slate-500 font-medium">La transacción se ha registrado correctamente.</p></div>
-                <div className="w-full max-w-[320px] max-h-[250px] overflow-y-auto bg-slate-50 dark:bg-slate-800 p-6 rounded-[32px] border border-dashed border-slate-300 dark:border-slate-700 font-mono text-left text-xs text-slate-600 dark:text-slate-400 space-y-4">
+                <div className="w-full max-w-[320px] max-h-[250px] overflow-y-auto bg-slate-50 dark:bg-slate-800 p-4 sm:p-6 rounded-2xl sm:rounded-[32px] border border-dashed border-slate-300 dark:border-slate-700 font-mono text-left text-xs text-slate-600 dark:text-slate-400 space-y-4">
                   <div className="text-center border-b border-dashed border-slate-300 dark:border-slate-700 pb-4">
                     <p className="font-black text-slate-900 dark:text-white text-base uppercase">{businessInfo?.name || 'Comercio'}</p>
                     <p>{businessInfo?.address}</p>
@@ -1669,7 +1669,7 @@ const POS: React.FC = () => {
       {/* Weight Modal for Products sold by Weight */}
       {weightProduct && (
         <div className="fixed inset-0 z-[120] flex items-center justify-center p-4 bg-slate-950/70 backdrop-blur-sm print:hidden animate-in fade-in duration-200">
-          <div className="bg-white dark:bg-slate-900 w-full max-w-md rounded-[32px] shadow-2xl overflow-hidden border border-slate-100 dark:border-slate-800 p-6 space-y-6 animate-in zoom-in-95 duration-200">
+          <div className="bg-white dark:bg-slate-900 w-full max-w-md rounded-3xl shadow-2xl overflow-hidden border border-slate-100 dark:border-slate-800 p-4 sm:p-6 space-y-4 sm:space-y-6 animate-in zoom-in-95 duration-200">
             <div className="flex justify-between items-center border-b border-slate-100 dark:border-slate-800 pb-4">
               <div className="flex items-center gap-3">
                 <div className="w-10 h-10 bg-blue-50 dark:bg-blue-500/10 text-blue-600 rounded-xl flex items-center justify-center font-bold">
@@ -1766,7 +1766,7 @@ const POS: React.FC = () => {
 };
 
 const CategoryTab = ({ label, emoji, active, onClick }: any) => (
-  <button onClick={onClick} className={`flex items-center gap-2 px-6 py-3 rounded-2xl font-bold whitespace-nowrap transition-all border ${active ? 'bg-blue-600 border-blue-600 text-white shadow-lg shadow-blue-600/20 scale-[1.02]' : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 text-slate-500 dark:text-slate-400 hover:border-blue-500'}`}>{emoji && <span>{emoji}</span>}{label}</button>
+  <button onClick={onClick} className={`flex items-center gap-1.5 sm:gap-2 px-3.5 py-2.5 sm:px-6 sm:py-3 rounded-2xl font-bold text-sm sm:text-base whitespace-nowrap transition-all border shrink-0 ${active ? 'bg-blue-600 border-blue-600 text-white shadow-lg shadow-blue-600/20 scale-[1.02]' : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 text-slate-500 dark:text-slate-400 hover:border-blue-500'}`}>{emoji && <span>{emoji}</span>}{label}</button>
 );
 
 /**
@@ -1827,7 +1827,7 @@ const QuantityInput = ({ value, unit, onChange, className }: {
 };
 
 const PaymentMethodBtn = ({ active, onClick, icon, label }: any) => (
-  <button onClick={onClick} className={`flex flex-col items-center justify-center gap-2 p-4 rounded-[32px] border-2 transition-all ${active ? 'bg-blue-600 border-blue-600 text-white shadow-xl shadow-blue-600/20 scale-[1.02]' : 'bg-slate-50 dark:bg-slate-800 border-transparent text-slate-500 hover:border-blue-300'}`}>{icon}<span className="font-bold text-sm">{label}</span></button>
+  <button onClick={onClick} className={`flex flex-col items-center justify-center gap-1.5 sm:gap-2 p-3 sm:p-4 rounded-2xl sm:rounded-[32px] border-2 transition-all ${active ? 'bg-blue-600 border-blue-600 text-white shadow-xl shadow-blue-600/20 scale-[1.02]' : 'bg-slate-50 dark:bg-slate-800 border-transparent text-slate-500 hover:border-blue-300'}`}>{icon}<span className="font-bold text-xs sm:text-sm">{label}</span></button>
 );
 
 export default POS;

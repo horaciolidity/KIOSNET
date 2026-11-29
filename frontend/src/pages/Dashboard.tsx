@@ -113,7 +113,7 @@ const Dashboard: React.FC = () => {
     <div className="md:p-8 p-4 space-y-8 bg-slate-50 dark:bg-slate-950 min-h-screen overflow-y-auto pb-20">
       <div className="flex justify-between items-end">
         <div>
-          <h1 className="text-4xl font-black text-slate-900 dark:text-white">Panel de Control</h1>
+          <h1 className="text-2xl sm:text-4xl font-black text-slate-900 dark:text-white">Panel de Control</h1>
           <p className="text-slate-500 font-medium">Bienvenido a {businessInfo?.name || 'tu Comercio'}.</p>
         </div>
         <div className="flex gap-4" id="tour-dashboard-license">

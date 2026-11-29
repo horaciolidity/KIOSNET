@@ -430,11 +430,11 @@ const Layout: React.FC<LayoutProps> = ({ children }) => {
   const isSuperAdmin = user?.email === 'horaciowalterortiz@gmail.com';
 
   const menuItems = [
-    { icon: <LayoutDashboard size={20} />, label: 'Dashboard', path: '/dashboard' },
-    { icon: <ShoppingCart size={20} />, label: 'Ventas (POS)', path: '/pos' },
-    { icon: <Package size={20} />, label: 'Inventario', path: '/inventory' },
-    { icon: <Wallet size={20} />, label: 'Caja', path: '/cash' },
-    { icon: <History size={20} />, label: 'Historial', path: '/history' },
+    { icon: <LayoutDashboard size={20} />, label: 'Dashboard', mobileLabel: 'Inicio', path: '/dashboard' },
+    { icon: <ShoppingCart size={20} />, label: 'Ventas (POS)', mobileLabel: 'Vender', path: '/pos' },
+    { icon: <Package size={20} />, label: 'Inventario', mobileLabel: 'Stock', path: '/inventory' },
+    { icon: <Wallet size={20} />, label: 'Caja', mobileLabel: 'Caja', path: '/cash' },
+    { icon: <History size={20} />, label: 'Historial', mobileLabel: 'Historial', path: '/history' },
     ...(!isEmployee ? [
       { icon: <BarChart3 size={20} />, label: 'Reportes', path: '/reports' },
       { icon: <UserIcon size={20} />, label: 'Clientes (Crédito)', path: '/customers' },
@@ -599,19 +599,19 @@ const Layout: React.FC<LayoutProps> = ({ children }) => {
       {/* Main Content */}
       <main className="flex-1 flex flex-col overflow-hidden">
         {/* Header */}
-        <header className="h-16 bg-white dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between md:px-8 px-4 z-40 print:hidden relative gap-2 sm:gap-4">
+        <header className="h-14 md:h-16 bg-white dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between md:px-8 px-2 sm:px-4 z-40 print:hidden relative gap-1 sm:gap-4">
           <button 
             onClick={() => setIsSidebarOpen(!isSidebarOpen)}
-            className="p-2 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-500 transition-all shrink-0"
+            className="p-2.5 md:p-2 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-500 transition-all shrink-0"
           >
             <Menu size={20} />
           </button>
 
           {/* Centralized Subscription Status Banner */}
           {user && (
-            <div className="flex-1 flex items-center justify-center max-w-xl mx-auto px-2">
+            <div className="flex-1 min-w-0 flex items-center justify-center max-w-xl mx-auto px-0.5 sm:px-2">
               {!user.subActive ? (
-                <div className="flex items-center gap-1.5 sm:gap-3 bg-amber-500/10 dark:bg-amber-500/15 border border-amber-500/30 dark:border-amber-500/30 px-3 sm:px-4 py-1.5 rounded-full text-xs shadow-xs animate-in fade-in duration-300">
+                <div className="flex items-center gap-1 sm:gap-3 bg-amber-500/10 dark:bg-amber-500/15 border border-amber-500/30 dark:border-amber-500/30 px-2 sm:px-4 py-1.5 rounded-full text-xs shadow-xs animate-in fade-in duration-300">
                   <span className="flex items-center gap-1 font-black text-[10px] sm:text-xs uppercase tracking-wider text-amber-700 dark:text-amber-400 shrink-0">
                     <Crown size={14} className="text-amber-500 shrink-0" />
                     <span>GRATUITO</span>
@@ -620,7 +620,7 @@ const Layout: React.FC<LayoutProps> = ({ children }) => {
                   <span className="font-bold text-[11px] sm:text-xs text-slate-700 dark:text-slate-200 truncate">
                     <strong className="text-amber-600 dark:text-amber-400 font-black">{Math.max(0, 50 - (user.salesCount ?? 0))}</strong>
                     <span className="hidden sm:inline"> ventas gratis restantes</span>
-                    <span className="sm:hidden"> vtas rest.</span>
+                    <span className="sm:hidden"> vtas</span>
                   </span>
                   {!isEmployee && (
                     <button
@@ -632,10 +632,18 @@ const Layout: React.FC<LayoutProps> = ({ children }) => {
                   )}
                 </div>
               ) : (
-                <div className="flex items-center gap-1.5 sm:gap-3 bg-emerald-500/10 dark:bg-emerald-500/15 border border-emerald-500/30 dark:border-emerald-500/30 px-3 sm:px-4 py-1.5 rounded-full text-xs shadow-xs animate-in fade-in duration-300">
+                <div className="flex items-center gap-1 sm:gap-3 bg-emerald-500/10 dark:bg-emerald-500/15 border border-emerald-500/30 dark:border-emerald-500/30 px-2 sm:px-4 py-1.5 rounded-full text-xs shadow-xs animate-in fade-in duration-300">
                   <span className="flex items-center gap-1 font-black text-[10px] sm:text-xs uppercase tracking-wider text-emerald-700 dark:text-emerald-400 shrink-0">
                     <Crown size={14} className="text-emerald-500 shrink-0" />
-                    <span>PLAN {user.plan === 'PRO' ? 'PRO' : 'ESTÁNDAR'}</span>
+                    <span>
+                      <span className="hidden sm:inline">PLAN </span>
+                      {user.plan === 'PRO' ? 'PRO' : (
+                        <>
+                          <span className="hidden sm:inline">ESTÁNDAR</span>
+                          <span className="sm:hidden">STD</span>
+                        </>
+                      )}
+                    </span>
                   </span>
                   <span className="w-1 h-1 rounded-full bg-emerald-400 hidden sm:inline-block shrink-0" />
                   <span className="font-bold text-[11px] sm:text-xs text-slate-700 dark:text-slate-200 truncate">
@@ -647,7 +655,7 @@ const Layout: React.FC<LayoutProps> = ({ children }) => {
                       return (
                         <span className="inline-flex items-center gap-1">
                           <strong className={days <= 5 ? 'text-amber-500 font-black' : 'text-emerald-600 dark:text-emerald-400 font-black'}>
-                            {days} {days === 1 ? 'día restante' : 'días restantes'}
+                            {days}<span className="hidden sm:inline"> {days === 1 ? 'día restante' : 'días restantes'}</span><span className="sm:hidden">d</span>
                           </strong>
                           <span className="text-[10px] text-slate-400 hidden md:inline">
                             (Vence: {exp.toLocaleDateString('es-AR', { day: '2-digit', month: '2-digit', year: 'numeric' })})
@@ -669,14 +677,14 @@ const Layout: React.FC<LayoutProps> = ({ children }) => {
             </div>
           )}
 
-          <div className="flex items-center gap-6 shrink-0">
+          <div className="flex items-center gap-1 sm:gap-6 shrink-0">
             <div className="relative">
               <button 
                 onClick={() => {
                   setIsNotifOpen(!isNotifOpen);
                   if (!isNotifOpen) AudioHelper.playNotificationBell();
                 }}
-                className="relative p-2 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-500 transition-all cursor-pointer"
+                className="relative p-2.5 md:p-2 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-500 transition-all cursor-pointer"
               >
                 <Bell size={20} />
                 {notifications.length > 0 && (
@@ -692,7 +700,7 @@ const Layout: React.FC<LayoutProps> = ({ children }) => {
                     className="fixed inset-0 z-40" 
                     onClick={() => setIsNotifOpen(false)}
                   />
-                  <div className="absolute right-0 mt-2 w-80 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-2xl p-4 z-50 animate-in fade-in slide-in-from-top-2 duration-200">
+                  <div className="absolute right-0 mt-2 w-[calc(100vw-1.5rem)] max-w-80 sm:w-80 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-2xl p-3 sm:p-4 z-50 animate-in fade-in slide-in-from-top-2 duration-200">
                     <div className="flex items-center justify-between pb-3 border-b border-slate-100 dark:border-slate-800 mb-2">
                       <span className="text-sm font-black text-slate-900 dark:text-white uppercase tracking-wider">Notificaciones ({notifications.length})</span>
                       <button 
@@ -729,20 +737,20 @@ const Layout: React.FC<LayoutProps> = ({ children }) => {
               )}
             </div>
 
-            <div className="flex items-center gap-3 pl-4 border-l border-slate-200 dark:border-slate-800">
+            <div className="flex items-center gap-2 sm:gap-3 pl-2 sm:pl-4 border-l border-slate-200 dark:border-slate-800">
               <div className="text-right hidden sm:block">
                 <p className="text-sm font-bold text-slate-900 dark:text-white leading-none">{user?.name}</p>
                 <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">{user?.role}</p>
               </div>
-              <div className="w-10 h-10 bg-slate-100 dark:bg-slate-800 rounded-full flex items-center justify-center text-slate-500">
-                <UserIcon size={24} />
+              <div className="w-9 h-9 sm:w-10 sm:h-10 bg-slate-100 dark:bg-slate-800 rounded-full flex items-center justify-center text-slate-500">
+                <UserIcon size={22} />
               </div>
             </div>
           </div>
         </header>
 
         {/* Content Area */}
-        <div className="flex-1 overflow-y-auto bg-slate-50 dark:bg-slate-950 transition-colors duration-300 md:pb-0 pb-16">
+        <div className="flex-1 overflow-y-auto bg-slate-50 dark:bg-slate-950 transition-colors duration-300 md:pb-0 pb-[calc(72px+env(safe-area-inset-bottom))]">
           {/* PC Recommendation Banner on Mobile */}
           {showMobileBanner && (
             <div className="md:hidden bg-blue-600 dark:bg-blue-700 text-white px-5 py-3 flex items-center justify-between text-xs font-bold transition-all border-b border-blue-500/25 shadow-sm animate-in slide-in-from-top duration-300">
@@ -981,21 +989,23 @@ const Layout: React.FC<LayoutProps> = ({ children }) => {
       <TourOverlay />
 
       {/* Mobile Bottom Navigation Bar */}
-      <div className="md:hidden fixed bottom-0 left-0 right-0 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border-t border-slate-200 dark:border-slate-800 flex justify-around items-center py-2 z-40 shadow-lg">
+      <div className="md:hidden fixed bottom-0 left-0 right-0 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border-t border-slate-200 dark:border-slate-800 flex justify-around items-start pt-1.5 pb-[calc(6px+env(safe-area-inset-bottom))] z-40 shadow-lg">
         {menuItems.slice(0, 5).map((item) => (
           <Link
             key={item.path}
             to={item.path}
-            className={`flex flex-col items-center gap-1 py-1 px-3 rounded-xl transition-all ${
+            className={`flex flex-col items-center justify-center gap-0.5 min-w-[64px] min-h-[52px] px-2 rounded-xl transition-all ${
               location.pathname === item.path 
-                ? 'text-blue-600 dark:text-blue-400 font-black' 
+                ? 'text-blue-600 dark:text-blue-400 font-black bg-blue-50/70 dark:bg-blue-500/10'
                 : 'text-slate-500 dark:text-slate-400 font-medium'
             }`}
           >
             <div className={location.pathname === item.path ? 'scale-110 transition-transform text-blue-600 dark:text-blue-400' : ''}>
               {item.icon}
             </div>
-            <span className="text-[9px] uppercase tracking-wider">{item.label}</span>
+            <span className="text-[10px] font-bold uppercase tracking-wide leading-none">
+              {(item as any).mobileLabel || item.label}
+            </span>
           </Link>
         ))}
       </div>

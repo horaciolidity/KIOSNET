@@ -379,7 +379,7 @@ const SuperAdmin: React.FC = () => {
           <span className="bg-amber-500/10 text-amber-600 dark:text-amber-400 px-4 py-1 rounded-full text-xs font-black uppercase tracking-widest border border-amber-500/20">
             Súper Administrador
           </span>
-          <h1 className="text-4xl font-black text-slate-900 dark:text-white mt-2">Panel KIOSNET</h1>
+          <h1 className="text-2xl sm:text-4xl font-black text-slate-900 dark:text-white mt-2">Panel KIOSNET</h1>
           <p className="text-slate-500 font-medium">Control global de usuarios, planes y facturación del sistema.</p>
         </div>
         <button

@@ -80,7 +80,7 @@
     --popover-foreground: 210 40% 98%;
 
     --primary: 217.2 91.2% 59.8%;
-    --primary-foreground: 222.2 47.4% 11.2%;
+    --primary-foreground: 222.2 84% 4.9%;
 
     --secondary: 217.2 32.6% 17.5%;
     --secondary-foreground: 210 40% 98%;
@@ -104,14 +104,35 @@
   * {
     @apply border-border;
   }
+
+  html {
+    /* Evita que iOS/Android agranden la tipografía y rompan los layouts. */
+    -webkit-text-size-adjust: 100%;
+    text-size-adjust: 100%;
+    font-size: 16px;
+  }
+
   body {
     @apply bg-background text-foreground;
+    min-width: 320px;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  /* Área táctil cómoda en pantallas chicas, sin afectar al escritorio. */
+  @media (max-width: 767px) {
+    button,
+    [role="button"] {
+      min-height: 36px;
+    }
   }
 }
 
-@media (max-w: 768px) {
-  html {
-    font-size: 10px;
+/* Scroll horizontal sin barra visible (categorías, tablas, etc.). */
+@utility scrollbar-hide {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+  &::-webkit-scrollbar {
+    display: none;
   }
 }
 
@@ -148,4 +169,3 @@
     box-sizing: border-box !important;
   }
 }
-
