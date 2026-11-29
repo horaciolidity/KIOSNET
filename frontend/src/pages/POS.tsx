@@ -1213,7 +1213,7 @@ const POS: React.FC = () => {
           </div>
         </div>
 
-        <div className="flex-1 overflow-y-auto p-3 sm:p-6">
+        <div className="flex-1 overflow-y-auto p-3 pb-[calc(180px+env(safe-area-inset-bottom))] sm:p-6 sm:pb-6">
           <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-5 gap-2.5 sm:gap-4">
             {filteredProducts.map(product => (
               <button 
@@ -1297,21 +1297,36 @@ const POS: React.FC = () => {
         </div>
       </div>
 
-      {/* Mobile Floating Cart Button */}
+      {/* Mobile Mini-Cart: siempre visible con lo que se va agregando.
+          Queda por encima del botón central "Vender" de la navegación. */}
       {cart.length > 0 && (
-        <div className="md:hidden fixed bottom-[calc(72px+env(safe-area-inset-bottom))] left-3 right-3 z-40 animate-in fade-in slide-in-from-bottom-5">
-          <button 
+        <div className="md:hidden fixed bottom-[calc(104px+env(safe-area-inset-bottom))] left-2 right-2 z-40 animate-in fade-in slide-in-from-bottom-4">
+          <button
             onClick={() => setIsMobileCartOpen(true)}
-            className="w-full bg-blue-600 hover:bg-blue-700 text-white flex items-center justify-between px-4 py-3.5 rounded-2xl font-black text-sm sm:text-base shadow-xl shadow-blue-600/30 cursor-pointer"
+            className="w-full bg-white dark:bg-slate-900 border border-blue-200 dark:border-blue-500/30 rounded-2xl px-2.5 py-2 flex items-center gap-2.5 shadow-xl shadow-slate-900/10 active:scale-[0.99] transition-all cursor-pointer"
           >
-            <div className="flex items-center gap-2.5">
-              <span className="relative flex h-3 w-3">
-                <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-blue-100 opacity-75"></span>
-                <span className="relative inline-flex rounded-full h-3 w-3 bg-blue-200"></span>
+            <span className="relative shrink-0 w-9 h-9 rounded-xl bg-blue-600 text-white flex items-center justify-center">
+              <ShoppingCart size={18} />
+              <span className="absolute -top-1.5 -right-1.5 min-w-[18px] h-[18px] px-1 rounded-full bg-orange-500 text-white text-[10px] font-black flex items-center justify-center border-2 border-white dark:border-slate-900">
+                {cart.length}
               </span>
-              <span className="uppercase tracking-wider">Ver Carrito ({cart.length})</span>
-            </div>
-            <span className="text-xl tracking-tight">${total.toLocaleString()}</span>
+            </span>
+
+            <span className="flex-1 min-w-0 flex items-center gap-1.5 overflow-x-auto scrollbar-hide">
+              {cart.map(item => (
+                <span
+                  key={item.lineId}
+                  className="shrink-0 bg-slate-100 dark:bg-slate-800 rounded-lg px-2 py-1 text-[11px] font-bold text-slate-700 dark:text-slate-200 whitespace-nowrap"
+                >
+                  {item.name.substring(0, 14)} <b className="text-blue-600 dark:text-blue-400">×{item.quantity}</b>
+                </span>
+              ))}
+            </span>
+
+            <span className="shrink-0 text-right pl-1 border-l border-slate-200 dark:border-slate-700">
+              <span className="block text-sm font-black text-blue-600 leading-none">${total.toLocaleString()}</span>
+              <span className="text-[9px] font-black uppercase tracking-wide text-slate-400">Ver ↑</span>
+            </span>
           </button>
         </div>
       )}

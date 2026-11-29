@@ -1032,7 +1032,7 @@ const Layout: React.FC<LayoutProps> = ({ children }) => {
           })}
 
           {/* Botón flotante central: la acción principal (vender) siempre al alcance del pulgar */}
-          <div className="flex justify-center items-end pb-2">
+          <div className="relative z-10 flex justify-center items-end pb-2">
             <Link
               to="/pos"
               title="Vender"
