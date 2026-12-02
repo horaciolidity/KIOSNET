@@ -13,16 +13,42 @@ export interface Customer {
   createdAt: string;
 }
 
+export interface CustomerActionResult {
+  success: boolean;
+  error?: string;
+}
+
 interface CustomerState {
   customers: Customer[];
   loading: boolean;
   fetchCustomers: () => Promise<void>;
-  addCustomer: (customer: Omit<Customer, 'id' | 'createdAt' | 'debt'>) => Promise<void>;
-  updateCustomer: (id: string, customer: Partial<Customer>) => Promise<void>;
-  deleteCustomer: (id: string) => Promise<void>;
-  addDebt: (id: string, amount: number) => Promise<void>;
-  payDebt: (id: string, amount: number) => Promise<void>;
+  addCustomer: (customer: Omit<Customer, 'id' | 'createdAt' | 'debt'>) => Promise<CustomerActionResult>;
+  updateCustomer: (id: string, customer: Partial<Customer>) => Promise<CustomerActionResult>;
+  deleteCustomer: (id: string) => Promise<CustomerActionResult>;
+  addDebt: (id: string, amount: number) => Promise<CustomerActionResult>;
+  payDebt: (id: string, amount: number) => Promise<CustomerActionResult>;
 }
+
+const mapCustomerRow = (c: any): Customer => {
+  let lastPurchase: string | undefined;
+  if (Array.isArray(c.sales) && c.sales.length > 0) {
+    const sorted = [...c.sales]
+      .filter((s: any) => s?.createdAt)
+      .sort((a: any, b: any) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+    lastPurchase = sorted[0]?.createdAt;
+  }
+
+  return {
+    id: c.id,
+    name: c.name || '',
+    phone: c.phone || '',
+    document: c.address || '',
+    debt: Number(c.balance) || 0,
+    limit: Number(c.creditLimit) || 0,
+    lastPurchase,
+    createdAt: c.createdAt,
+  };
+};
 
 export const useCustomerStore = create<CustomerState>((set, get) => ({
   customers: [],
@@ -34,23 +60,27 @@ export const useCustomerStore = create<CustomerState>((set, get) => ({
 
     set({ loading: true });
     try {
-      const { data, error } = await supabase
+      let { data, error } = await supabase
         .from('Customer')
         .select('*, sales:Sale(createdAt)')
-        .eq('tenantId', tenantId);
+        .eq('tenantId', tenantId)
+        .order('createdAt', { ascending: false });
+
+      // Fallback without relational join if schema cache / FK relation fails
+      if (error) {
+        console.warn('Customer relational query failed, falling back to plain select:', error.message);
+        const fallback = await supabase
+          .from('Customer')
+          .select('*')
+          .eq('tenantId', tenantId)
+          .order('createdAt', { ascending: false });
+        data = fallback.data;
+        error = fallback.error;
+      }
 
       if (error) throw error;
 
-      const mapped = (data || []).map((c: any) => ({
-        id: c.id,
-        name: c.name,
-        phone: c.phone || '',
-        document: c.address || '',
-        debt: c.balance || 0,
-        limit: c.creditLimit || 0,
-        lastPurchase: c.sales && c.sales.length > 0 ? c.sales[c.sales.length - 1].createdAt : undefined,
-        createdAt: c.createdAt,
-      }));
+      const mapped = (data || []).map(mapCustomerRow);
       set({ customers: mapped, loading: false });
     } catch (error) {
       console.error('Error fetching customers from Supabase:', error);
@@ -60,59 +90,85 @@ export const useCustomerStore = create<CustomerState>((set, get) => ({
 
   addCustomer: async (customerData) => {
     const tenantId = useAuthStore.getState().user?.tenantId;
-    if (!tenantId) return;
+    if (!tenantId) {
+      return { success: false, error: 'No se encontró la sesión del comercio. Recarga la página e intenta nuevamente.' };
+    }
+
+    const newId = crypto.randomUUID();
+    const now = new Date().toISOString();
 
     // 1. Optimistic Update
-    const tempId = 'temp-' + Math.random().toString(36).substr(2, 9);
     const newCustomerTemp: Customer = {
       ...customerData,
-      id: tempId,
+      id: newId,
+      name: customerData.name.trim(),
+      phone: (customerData.phone || '').trim(),
+      document: (customerData.document || '').trim(),
+      limit: Number(customerData.limit) || 0,
       debt: 0,
-      createdAt: new Date().toISOString(),
+      createdAt: now,
     };
 
     set((state) => ({
       customers: [newCustomerTemp, ...state.customers],
     }));
 
-    // 2. Persist to Supabase
+    // 2. Persist to Supabase (include id, createdAt, updatedAt required by Prisma-created schema)
     try {
-      const payload = {
-        name: customerData.name,
-        phone: customerData.phone,
-        address: customerData.document || '',
-        creditLimit: Number(customerData.limit),
+      const basePayload = {
+        id: newId,
+        name: newCustomerTemp.name,
+        phone: newCustomerTemp.phone,
+        address: newCustomerTemp.document || '',
+        creditLimit: newCustomerTemp.limit,
         balance: 0,
-        tenantId
+        tenantId,
+        createdAt: now,
       };
 
-      const { data: savedCustomer, error: insertError } = await supabase
+      let { data: savedCustomer, error: insertError } = await supabase
         .from('Customer')
-        .insert(payload)
+        .insert({ ...basePayload, updatedAt: now })
         .select()
         .single();
+
+      // Fallback in case Customer table does not have an updatedAt column
+      if (insertError && (insertError.code === 'PGRST204' || insertError.code === '42703' || /updatedAt/i.test(insertError.message || ''))) {
+        const retry = await supabase
+          .from('Customer')
+          .insert(basePayload)
+          .select()
+          .single();
+        savedCustomer = retry.data;
+        insertError = retry.error;
+      }
 
       if (insertError) throw insertError;
 
       set((state) => ({
-        customers: state.customers.map((c) => c.id === tempId ? {
+        customers: state.customers.map((c) => c.id === newId ? {
           ...c,
           id: savedCustomer.id,
-          createdAt: savedCustomer.createdAt,
+          createdAt: savedCustomer.createdAt || now,
         } : c),
       }));
-    } catch (error) {
+
+      return { success: true };
+    } catch (error: any) {
       console.error('Error adding customer to Supabase:', error);
       // Revert if failed
       set((state) => ({
-        customers: state.customers.filter((c) => c.id !== tempId),
+        customers: state.customers.filter((c) => c.id !== newId),
       }));
+      return { success: false, error: error?.message || 'No se pudo guardar el cliente en la base de datos.' };
     }
   },
 
   updateCustomer: async (id, customerData) => {
     const tenantId = useAuthStore.getState().user?.tenantId;
-    if (!tenantId) return;
+    if (!tenantId) {
+      return { success: false, error: 'Sesión no válida.' };
+    }
 
     // 1. Optimistic Update
     const originalCustomers = get().customers;
@@ -123,9 +179,9 @@ export const useCustomerStore = create<CustomerState>((set, get) => ({
     // 2. Persist to Supabase
     try {
       const payload: any = {
-        name: customerData.name,
-        phone: customerData.phone,
-        address: customerData.document,
+        name: customerData.name !== undefined ? customerData.name.trim() : undefined,
+        phone: customerData.phone !== undefined ? customerData.phone.trim() : undefined,
+        address: customerData.document !== undefined ? customerData.document.trim() : undefined,
         creditLimit: customerData.limit !== undefined ? Number(customerData.limit) : undefined,
         balance: customerData.debt !== undefined ? Number(customerData.debt) : undefined,
       };
@@ -140,16 +196,20 @@ export const useCustomerStore = create<CustomerState>((set, get) => ({
         .eq('tenantId', tenantId);
 
       if (updateError) throw updateError;
-    } catch (error) {
+      return { success: true };
+    } catch (error: any) {
       console.error('Error updating customer in Supabase:', error);
       // Revert if failed
       set({ customers: originalCustomers });
+      return { success: false, error: error?.message || 'No se pudo actualizar el cliente.' };
     }
   },
 
   deleteCustomer: async (id) => {
     const tenantId = useAuthStore.getState().user?.tenantId;
-    if (!tenantId) return;
+    if (!tenantId) {
+      return { success: false, error: 'Sesión no válida.' };
+    }
 
     // 1. Optimistic Update
     const originalCustomers = get().customers;
@@ -166,21 +226,23 @@ export const useCustomerStore = create<CustomerState>((set, get) => ({
         .eq('tenantId', tenantId);
 
       if (deleteError) throw deleteError;
-    } catch (error) {
+      return { success: true };
+    } catch (error: any) {
       console.error('Error deleting customer in Supabase:', error);
       // Revert if failed
       set({ customers: originalCustomers });
+      return { success: false, error: error?.message || 'No se pudo eliminar el cliente (puede tener ventas asociadas).' };
     }
   },
 
   addDebt: async (id, amount) => {
     const tenantId = useAuthStore.getState().user?.tenantId;
-    if (!tenantId) return;
+    if (!tenantId) return { success: false, error: 'Sesión no válida.' };
 
     // 1. Optimistic Update
     const originalCustomers = get().customers;
     const target = originalCustomers.find(c => c.id === id);
-    if (!target) return;
+    if (!target) return { success: false, error: 'Cliente no encontrado.' };
 
     const newDebt = target.debt + amount;
 
@@ -201,23 +263,25 @@ export const useCustomerStore = create<CustomerState>((set, get) => ({
         .eq('tenantId', tenantId);
 
       if (updateError) throw updateError;
-    } catch (error) {
+      return { success: true };
+    } catch (error: any) {
       console.error('Error adding debt in Supabase:', error);
       // Revert if failed
       set({ customers: originalCustomers });
+      return { success: false, error: error?.message || 'No se pudo registrar la deuda.' };
     }
   },
 
   payDebt: async (id, amount) => {
     const tenantId = useAuthStore.getState().user?.tenantId;
-    if (!tenantId) return;
+    if (!tenantId) return { success: false, error: 'Sesión no válida.' };
 
     // 1. Optimistic Update
     const originalCustomers = get().customers;
     const target = originalCustomers.find(c => c.id === id);
-    if (!target) return;
+    if (!target) return { success: false, error: 'Cliente no encontrado.' };
 
-    const newDebt = Math.max(0, target.debt - amount);
+    const newDebt = Math.max(0, Number((target.debt - amount).toFixed(2)));
 
     set((state) => ({
       customers: state.customers.map((c) => c.id === id ? {
@@ -235,10 +299,12 @@ export const useCustomerStore = create<CustomerState>((set, get) => ({
         .eq('tenantId', tenantId);
 
       if (updateError) throw updateError;
-    } catch (error) {
+      return { success: true };
+    } catch (error: any) {
       console.error('Error paying debt in Supabase:', error);
       // Revert if failed
       set({ customers: originalCustomers });
+      return { success: false, error: error?.message || 'No se pudo registrar el pago de la deuda.' };
     }
   },
 }));

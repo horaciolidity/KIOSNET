@@ -30,6 +30,7 @@ import { useCashStore } from '../../store/useCashStore';
 import { TourOverlay } from '../tour/TourOverlay';
 import { supabase } from '../../utils/supabaseClient';
 import { useInventoryStore } from '../../store/useInventoryStore';
+import { useCustomerStore } from '../../store/useCustomerStore';
 import AudioHelper from '../../utils/audioHelper';
 import axios from 'axios';
 
@@ -48,6 +49,7 @@ const Layout: React.FC<LayoutProps> = ({ children }) => {
   const { active: tourActive, startTourForRoute } = useTourStore();
   const { session, fetchActiveSession } = useCashStore();
   const { products, fetchProducts } = useInventoryStore();
+  const { fetchCustomers } = useCustomerStore();
   const [isNotifOpen, setIsNotifOpen] = useState(false);
 
   // Auto-start tour for the current route if never completed
@@ -109,11 +111,12 @@ const Layout: React.FC<LayoutProps> = ({ children }) => {
     }
   }, [isDarkMode]);
 
-  // Sync / Fetch user profile, products and cash session from Supabase on load
+  // Sync / Fetch user profile, products, customers and cash session from Supabase on load
   useEffect(() => {
     if (user) {
       fetchUserSession();
       fetchProducts();
+      fetchCustomers();
       fetchActiveSession();
     }
   }, [location.pathname]);

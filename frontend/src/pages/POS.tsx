@@ -1,12 +1,12 @@
 import React, { useState } from 'react';
-import { 
-  Search, 
-  ShoppingCart, 
-  Trash2, 
-  Plus, 
-  Minus, 
-  CreditCard, 
-  Banknote, 
+import {
+  Search,
+  ShoppingCart,
+  Trash2,
+  Plus,
+  Minus,
+  CreditCard,
+  Banknote,
   UserPlus,
   ScanBarcode,
   X,
@@ -108,7 +108,7 @@ const POS: React.FC = () => {
   const [cart, setCart] = useState<CartItem[]>([]);
   const [searchTerm, setSearchTerm] = useState('');
   const [selectedCategory, setSelectedCategory] = useState<ProductCategory | 'Todos'>('Todos');
-  
+
   // Scale States
   const [weightProduct, setWeightProduct] = useState<Product | null>(null);
   const [manualWeight, setManualWeight] = useState<string>('1.000');
@@ -124,13 +124,13 @@ const POS: React.FC = () => {
       return () => unsubscribe();
     }
   }, [scaleConfig]);
-  
+
   const isPlanExpired = user?.subExpiresAt ? new Date(user.subExpiresAt) <= new Date() : false;
   const hasActiveSub = Boolean(user?.subActive && !isPlanExpired);
   const isFreeTrialActive = user?.plan === 'FREE' && !isPlanExpired && ((user?.salesCount ?? 0) < 50);
   const salesBlocked = !hasActiveSub && !isFreeTrialActive;
 
-  const activePlan = hasActiveSub ? user?.plan : 'FREE';
+  const activePlan = hasActiveSub ? (user?.plan || 'FREE').toUpperCase() : 'FREE';
   const isPro = activePlan === 'PRO';
   const isStandardOrPro = activePlan === 'STANDARD' || activePlan === 'PRO';
 
@@ -390,7 +390,7 @@ const POS: React.FC = () => {
     try {
       // 1. Subscription verification (bypassed if already active Standard/Pro to avoid blocking database queries)
       const isLocallyActive = Boolean(user?.subActive && user?.subExpiresAt && new Date(user.subExpiresAt) > new Date() && user?.plan !== 'FREE');
-      
+
       if (!isLocallyActive) {
         const [{ count: salesCount }, { data: liveTenant }] = await Promise.all([
           supabase
@@ -504,27 +504,36 @@ const POS: React.FC = () => {
 
       const customerUpdatePromise = (creditPart > 0 && selectedCustomerId)
         ? (async () => {
-            const { data: cust } = await supabase
-              .from('Customer')
-              .select('balance')
-              .eq('id', selectedCustomerId)
-              .single();
-            const currentBalance = cust?.balance || 0;
-            return supabase
-              .from('Customer')
-              .update({ balance: currentBalance + creditPart })
-              .eq('id', selectedCustomerId);
-          })()
-        : Promise.resolve();
+          const { data: cust, error: custFetchErr } = await supabase
+            .from('Customer')
+            .select('balance')
+            .eq('id', selectedCustomerId)
+            .eq('tenantId', user.tenantId)
+            .single();
+          if (custFetchErr) return { error: custFetchErr };
+          const currentBalance = Number(cust?.balance) || 0;
+          return supabase
+            .from('Customer')
+            .update({ balance: Number((currentBalance + creditPart).toFixed(2)) })
+            .eq('id', selectedCustomerId)
+            .eq('tenantId', user.tenantId);
+        })()
+        : Promise.resolve({ error: null });
 
       // Wait for items, stock updates, and customer balance in parallel
-      const [itemsRes] = await Promise.all([
+      const results = await Promise.all([
         itemsInsertPromise,
-        ...stockUpdatePromises,
-        customerUpdatePromise
+        customerUpdatePromise,
+        ...stockUpdatePromises
       ]);
+      const itemsRes = results[0];
+      const customerRes = results[1];
 
       if (itemsRes && (itemsRes as any).error) throw (itemsRes as any).error;
+      if (customerRes && (customerRes as any).error) {
+        console.error('Error updating customer balance:', (customerRes as any).error);
+        alert('La venta se registró, pero no se pudo actualizar la deuda del cliente. Revisa el saldo en Clientes.');
+      }
 
       // 4. INSTANT TRANSITION: Open invoice & options modal immediately!
       setSaleId(newSaleId);
@@ -704,6 +713,20 @@ const POS: React.FC = () => {
 
     if (paymentMethod === 'CUENTA_CORRIENTE' && !selectedCustomerId) {
       return 'Debes seleccionar un cliente para cobrar con Cuenta Corriente.';
+    }
+
+    const creditAmount = paymentMethod === 'CUENTA_CORRIENTE'
+      ? total
+      : (paymentMethod === 'MIXTO' ? splitCredit : 0);
+
+    if (creditAmount > 0 && selectedCustomerId) {
+      const targetCustomer = customers.find(c => c.id === selectedCustomerId);
+      if (targetCustomer && targetCustomer.limit > 0) {
+        const availableCredit = Math.max(0, targetCustomer.limit - targetCustomer.debt);
+        if (creditAmount > availableCredit + 0.05) {
+          return `El monto en Cuenta Corriente ($${creditAmount.toLocaleString()}) supera el límite disponible de ${targetCustomer.name} ($${availableCredit.toLocaleString()}).`;
+        }
+      }
     }
 
     return null;
@@ -986,11 +1009,10 @@ const POS: React.FC = () => {
                 type="button"
                 onClick={() => toggleLinePriceMode(item.lineId)}
                 title="Cambiar esta línea entre precio minorista y mayorista"
-                className={`px-1.5 py-0.5 rounded-md text-[9px] font-black uppercase tracking-tighter border cursor-pointer transition-colors ${
-                  wholesaleLine
+                className={`px-1.5 py-0.5 rounded-md text-[9px] font-black uppercase tracking-tighter border cursor-pointer transition-colors ${wholesaleLine
                     ? 'bg-blue-50 dark:bg-blue-500/10 text-blue-600 dark:text-blue-400 border-blue-200 dark:border-blue-500/20'
                     : 'bg-white dark:bg-slate-900 text-slate-500 border-slate-200 dark:border-slate-700 hover:text-blue-600'
-                }`}
+                  }`}
               >
                 {wholesaleLine ? 'Mayor ⇄' : 'Menor ⇄'}
               </button>
@@ -1046,9 +1068,8 @@ const POS: React.FC = () => {
   return (
     <div className="h-[calc(100dvh-56px)] md:h-[calc(100vh-64px)] flex flex-col md:flex-row overflow-hidden bg-slate-50 dark:bg-slate-950 print:bg-white relative">
       {/* Print-only Ticket Wrapper */}
-      <div className={`printable-ticket hidden print:block print:absolute print:inset-0 print:z-[200] bg-white mx-auto text-black font-mono ${
-        ticketSize === '58mm' ? 'w-[58mm] pl-3 pr-4 py-2 text-[8pt]' : 'w-[80mm] pl-4 pr-6 py-4 text-[9.5pt]'
-      }`}>
+      <div className={`printable-ticket hidden print:block print:absolute print:inset-0 print:z-[200] bg-white mx-auto text-black font-mono ${ticketSize === '58mm' ? 'w-[58mm] pl-3 pr-4 py-2 text-[8pt]' : 'w-[80mm] pl-4 pr-6 py-4 text-[9.5pt]'
+        }`}>
         <div className="text-center border-b border-black pb-3 mb-3">
           <p className="font-bold text-sm uppercase leading-tight">{businessInfo?.name || 'Comercio'}</p>
           <p className="text-xs">{businessInfo?.address}</p>
@@ -1103,7 +1124,7 @@ const POS: React.FC = () => {
               </div>
               <h2 className="text-2xl font-black text-slate-900 dark:text-white">Caja Cerrada</h2>
               <p className="text-slate-500 font-medium">Debes realizar la apertura de caja para comenzar a realizar ventas.</p>
-              <button 
+              <button
                 onClick={() => window.location.href = '/cash'}
                 className="w-full bg-blue-600 text-white py-4 rounded-2xl font-black hover:bg-blue-700 transition-all shadow-lg shadow-blue-600/20"
               >
@@ -1116,9 +1137,9 @@ const POS: React.FC = () => {
         <div className="p-3 sm:p-6 space-y-3 sm:space-y-6 bg-white dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800 shadow-sm">
           <div className="relative" id="tour-pos-scanner">
             <Search className="absolute left-3.5 top-3 sm:left-4 sm:top-3.5 text-slate-400 w-5 h-5" />
-            <input 
-              type="text" 
-              placeholder="Escanear código o buscar producto..." 
+            <input
+              type="text"
+              placeholder="Escanear código o buscar producto..."
               enterKeyHint="search"
               autoComplete="off"
               className="w-full bg-slate-50 dark:bg-slate-800 border-none rounded-2xl py-3.5 sm:py-4 pl-11 pr-12 sm:px-12 text-base sm:text-lg font-medium text-slate-900 dark:text-white focus:ring-2 focus:ring-blue-500/20 transition-all outline-none"
@@ -1132,8 +1153,8 @@ const POS: React.FC = () => {
                   if (scaleConfig?.enabled && (scaleConfig.mode === 'BARCODE' || scaleConfig.mode === 'BOTH')) {
                     const scaleResult = ScaleService.parseBarcode(term, scaleConfig.barcodeConfig);
                     if (scaleResult.isScaleBarcode && scaleResult.productCode) {
-                      const targetProd = products.find(p => 
-                        p.barcode === scaleResult.productCode || 
+                      const targetProd = products.find(p =>
+                        p.barcode === scaleResult.productCode ||
                         p.barcode.endsWith(scaleResult.productCode!) ||
                         p.barcode === (scaleConfig.barcodeConfig.prefix + scaleResult.productCode)
                       );
@@ -1170,7 +1191,7 @@ const POS: React.FC = () => {
             />
             <div className="absolute right-3 top-3 sm:right-4 sm:top-3.5 flex items-center gap-2">
               {scaleConfig?.enabled && (
-                <div 
+                <div
                   onClick={async () => {
                     if (scaleConfig.directConfig.connectionType === 'SIMULATED') {
                       ScaleService.simulateReadWeight();
@@ -1178,9 +1199,8 @@ const POS: React.FC = () => {
                       await ScaleService.connectDirectScale(scaleConfig.directConfig.baudRate);
                     }
                   }}
-                  className={`flex items-center gap-1.5 px-3 py-1 rounded-xl text-xs font-bold cursor-pointer transition-all ${
-                    isScaleConnected ? 'bg-emerald-500/10 text-emerald-600 border border-emerald-500/20' : 'bg-slate-100 dark:bg-slate-800 text-slate-500'
-                  }`}
+                  className={`flex items-center gap-1.5 px-3 py-1 rounded-xl text-xs font-bold cursor-pointer transition-all ${isScaleConnected ? 'bg-emerald-500/10 text-emerald-600 border border-emerald-500/20' : 'bg-slate-100 dark:bg-slate-800 text-slate-500'
+                    }`}
                   title="Estado de la balanza. Haz clic para probar/conectar."
                 >
                   <Scale size={14} className={isScaleConnected ? 'text-emerald-500' : 'text-slate-400'} />
@@ -1196,18 +1216,18 @@ const POS: React.FC = () => {
           </div>
 
           <div className="flex gap-2 overflow-x-auto pb-2 scrollbar-hide" id="tour-pos-categories">
-            <CategoryTab 
-              label="Todos" 
-              active={selectedCategory === 'Todos'} 
-              onClick={() => setSelectedCategory('Todos')} 
+            <CategoryTab
+              label="Todos"
+              active={selectedCategory === 'Todos'}
+              onClick={() => setSelectedCategory('Todos')}
             />
             {(Object.keys(CATEGORY_EMOJIS) as ProductCategory[]).map(cat => (
-              <CategoryTab 
+              <CategoryTab
                 key={cat}
-                label={cat} 
+                label={cat}
                 emoji={CATEGORY_EMOJIS[cat]}
-                active={selectedCategory === cat} 
-                onClick={() => setSelectedCategory(cat)} 
+                active={selectedCategory === cat}
+                onClick={() => setSelectedCategory(cat)}
               />
             ))}
           </div>
@@ -1216,7 +1236,7 @@ const POS: React.FC = () => {
         <div className="flex-1 overflow-y-auto p-3 pb-[calc(180px+env(safe-area-inset-bottom))] sm:p-6 sm:pb-6">
           <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-5 gap-2.5 sm:gap-4">
             {filteredProducts.map(product => (
-              <button 
+              <button
                 key={product.id}
                 onClick={() => addToCart(product)}
                 disabled={product.stock <= 0}
@@ -1278,14 +1298,14 @@ const POS: React.FC = () => {
           </div>
 
           {salesBlocked ? (
-            <button 
+            <button
               onClick={() => window.location.href = '/billing'}
               className="w-full bg-gradient-to-r from-red-600 to-amber-600 text-white py-5 rounded-[24px] font-black text-lg hover:from-red-500 hover:to-amber-500 transition-all shadow-xl shadow-red-600/20 flex items-center justify-center gap-2"
             >
               VENTAS BLOQUEADAS (ACTIVA PLAN)
             </button>
           ) : (
-            <button 
+            <button
               id="tour-pos-cobrar"
               disabled={cart.length === 0}
               onClick={() => setIsCheckoutOpen(true)}
@@ -1346,7 +1366,7 @@ const POS: React.FC = () => {
               <h2 className="text-lg sm:text-xl font-black text-slate-900 dark:text-white flex items-center gap-2">
                 <ShoppingCart size={22} className="text-blue-600" /> Venta Actual
               </h2>
-              <button 
+              <button
                 onClick={() => setIsMobileCartOpen(false)}
                 className="p-2.5 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-full text-slate-500 cursor-pointer"
               >
@@ -1365,14 +1385,14 @@ const POS: React.FC = () => {
               </div>
 
               {salesBlocked ? (
-                <button 
+                <button
                   onClick={() => window.location.href = '/billing'}
                   className="w-full bg-gradient-to-r from-red-600 to-amber-600 text-white py-5 rounded-[24px] font-black text-lg hover:from-red-500 hover:to-amber-500 transition-all shadow-xl shadow-red-600/20 flex items-center justify-center gap-2 cursor-pointer"
                 >
                   VENTAS BLOQUEADAS (ACTIVA PLAN)
                 </button>
               ) : (
-                <button 
+                <button
                   disabled={cart.length === 0}
                   onClick={() => {
                     setIsMobileCartOpen(false);
@@ -1397,17 +1417,17 @@ const POS: React.FC = () => {
                 <div className="flex-1 p-4 sm:p-8 space-y-5 sm:space-y-8 overflow-y-auto">
                   <div className="flex justify-between items-center">
                     <h2 className="text-xl sm:text-2xl font-black text-slate-900 dark:text-white">Finalizar Venta</h2>
-                    <button onClick={() => setIsCheckoutOpen(false)} className="p-2.5 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-full"><X size={22}/></button>
+                    <button onClick={() => setIsCheckoutOpen(false)} className="p-2.5 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-full"><X size={22} /></button>
                   </div>
                   <div className="grid grid-cols-2 md:grid-cols-3 gap-2">
-                    <PaymentMethodBtn active={paymentMethod === 'EFECTIVO'} onClick={() => selectPaymentMethod('EFECTIVO')} icon={<Banknote size={24}/>} label="Efectivo" />
-                    <PaymentMethodBtn active={paymentMethod === 'TRANSFERENCIA'} onClick={() => selectPaymentMethod('TRANSFERENCIA')} icon={<SendHorizontal size={24}/>} label="Transf." />
-                    <PaymentMethodBtn active={paymentMethod === 'DEBITO'} onClick={() => selectPaymentMethod('DEBITO')} icon={<CreditCard size={24}/>} label="Débito" />
+                    <PaymentMethodBtn active={paymentMethod === 'EFECTIVO'} onClick={() => selectPaymentMethod('EFECTIVO')} icon={<Banknote size={24} />} label="Efectivo" />
+                    <PaymentMethodBtn active={paymentMethod === 'TRANSFERENCIA'} onClick={() => selectPaymentMethod('TRANSFERENCIA')} icon={<SendHorizontal size={24} />} label="Transf." />
+                    <PaymentMethodBtn active={paymentMethod === 'DEBITO'} onClick={() => selectPaymentMethod('DEBITO')} icon={<CreditCard size={24} />} label="Débito" />
                     <PaymentMethodBtn active={paymentMethod === 'MERCADOPAGO'} onClick={() => selectPaymentMethod('MERCADOPAGO')} icon={<QrCode size={24} className="text-[#009EE3]" />} label="Pago con QR" />
                     {isStandardOrPro && (
-                      <PaymentMethodBtn active={paymentMethod === 'CUENTA_CORRIENTE'} onClick={() => selectPaymentMethod('CUENTA_CORRIENTE')} icon={<UserPlus size={24}/>} label="Cta. Cte" />
+                      <PaymentMethodBtn active={paymentMethod === 'CUENTA_CORRIENTE'} onClick={() => selectPaymentMethod('CUENTA_CORRIENTE')} icon={<UserPlus size={24} />} label="Cta. Cte" />
                     )}
-                    <PaymentMethodBtn active={paymentMethod === 'MIXTO'} onClick={() => selectPaymentMethod('MIXTO')} icon={<Wallet size={24}/>} label="Mixto" />
+                    <PaymentMethodBtn active={paymentMethod === 'MIXTO'} onClick={() => selectPaymentMethod('MIXTO')} icon={<Wallet size={24} />} label="Mixto" />
                   </div>
 
                   {paymentMethod === 'MERCADOPAGO' && (
@@ -1427,8 +1447,8 @@ const POS: React.FC = () => {
                       <p className="text-xs font-black uppercase tracking-widest text-orange-600">Cobro con Cuenta Corriente (Fiado)</p>
                       <div className="space-y-2">
                         <label className="text-sm font-bold text-slate-600 dark:text-slate-300">Seleccionar Cliente:</label>
-                        <select 
-                          value={selectedCustomerId} 
+                        <select
+                          value={selectedCustomerId}
                           onChange={(e) => setSelectedCustomerId(e.target.value)}
                           className="w-full bg-white dark:bg-slate-900 border-2 border-slate-200 dark:border-slate-700 rounded-2xl py-3 px-4 font-bold outline-none focus:border-orange-500 text-slate-900 dark:text-white"
                         >
@@ -1437,6 +1457,11 @@ const POS: React.FC = () => {
                             <option key={c.id} value={c.id}>{c.name} (Límite disp: ${Math.max(0, c.limit - c.debt).toLocaleString()})</option>
                           ))}
                         </select>
+                        {customers.length === 0 && (
+                          <p className="text-xs font-semibold text-orange-600/80 dark:text-orange-400/80">
+                            Aún no tienes clientes creados. Regístralos en el menú "Clientes (Crédito)".
+                          </p>
+                        )}
                       </div>
                     </div>
                   )}
@@ -1448,11 +1473,10 @@ const POS: React.FC = () => {
                           <p className="text-xs font-black uppercase tracking-widest text-slate-400">Combinar medios de pago</p>
                           <p className="text-[11px] font-semibold text-slate-400 mt-0.5">Asigna cuánto se paga con cada medio. La suma debe ser igual al total.</p>
                         </div>
-                        <span className={`shrink-0 text-[11px] font-black px-3 py-1.5 rounded-full ${
-                          Math.abs(splitTotal - total) < 0.05
+                        <span className={`shrink-0 text-[11px] font-black px-3 py-1.5 rounded-full ${Math.abs(splitTotal - total) < 0.05
                             ? 'bg-emerald-500/10 text-emerald-600'
                             : 'bg-amber-500/10 text-amber-600'
-                        }`}>
+                          }`}>
                           Restante: ${splitRemaining.toLocaleString()}
                         </span>
                       </div>
@@ -1598,9 +1622,9 @@ const POS: React.FC = () => {
 
                 {/* QR Display */}
                 <div className="bg-white p-3.5 rounded-3xl shadow-2xl animate-in zoom-in-95 duration-300 border-4 border-[#009EE3]">
-                  <img 
-                    src={mpQrImage || `https://api.qrserver.com/v1/create-qr-code/?size=250x250&data=${encodeURIComponent(mpQrData || mpInitPoint || 'https://link.mercadopago.com.ar')}`} 
-                    alt="QR Mercado Pago" 
+                  <img
+                    src={mpQrImage || `https://api.qrserver.com/v1/create-qr-code/?size=250x250&data=${encodeURIComponent(mpQrData || mpInitPoint || 'https://link.mercadopago.com.ar')}`}
+                    alt="QR Mercado Pago"
                     className="w-[150px] h-[150px] sm:w-[190px] sm:h-[190px] object-contain rounded-xl"
                   />
                 </div>
@@ -1620,7 +1644,7 @@ const POS: React.FC = () => {
 
                 {/* Action Buttons */}
                 <div className="w-full max-w-sm space-y-2.5 pt-1">
-                  <button 
+                  <button
                     type="button"
                     onClick={() => approveSale(saleId)}
                     className="w-full bg-emerald-600 hover:bg-emerald-700 text-white py-3.5 px-6 rounded-2xl font-black text-sm uppercase tracking-wider shadow-lg shadow-emerald-600/30 transition-all flex items-center justify-center gap-2 cursor-pointer active:scale-95"
@@ -1628,7 +1652,7 @@ const POS: React.FC = () => {
                     <CheckCircle2 size={18} /> Confirmar Pago Recibido (Manual)
                   </button>
 
-                  <button 
+                  <button
                     type="button"
                     onClick={resetPOS}
                     className="text-red-400 hover:text-red-300 font-bold text-xs underline cursor-pointer"
@@ -1707,8 +1731,8 @@ const POS: React.FC = () => {
                   <p className="text-xs text-slate-400 font-semibold">${weightProduct.price.toLocaleString()} / Kg</p>
                 </div>
               </div>
-              <button 
-                onClick={() => setWeightProduct(null)} 
+              <button
+                onClick={() => setWeightProduct(null)}
                 className="p-2 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 rounded-full cursor-pointer"
               >
                 <X size={20} />
