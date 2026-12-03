@@ -3,9 +3,6 @@ import { useAuthStore } from '../../store/useAuthStore';
 import { Check, CreditCard, LogOut, Loader2, Sparkles, RefreshCw, Zap, ArrowLeft, QrCode } from 'lucide-react';
 import { useNavigate, useLocation } from 'react-router-dom';
 import { supabase } from '../../utils/supabaseClient';
-import axios from 'axios';
-
-const MP_DEFAULT_TOKEN = 'APP_USR-4849164774633719-051714-00b8cfd0d13fdaf15a8646fe8447a2cc-345296566';
 
 const SubscriptionPay: React.FC = () => {
   const { user, token, setAuth, logout, setSubscriptionActive } = useAuthStore();
@@ -26,121 +23,25 @@ const SubscriptionPay: React.FC = () => {
   const [paymentSessionStart, setPaymentSessionStart] = useState<number>(Date.now());
   const [transferAlias, setTransferAlias] = useState<string>('kiosnet');
 
-  // Helper to verify and activate payment directly from client side
+  // Helper to verify and activate payment securely on the server (Edge Function mp-subscription)
   const checkAndActivatePayment = async (plan: 'STANDARD' | 'PRO', months: number, paymentId?: string | null) => {
     const tenantId = user?.tenantId;
     if (!tenantId) return { success: false };
 
-    let approvedPaymentFound = false;
-    let approvedPlan = plan;
-    let approvedMonths = months;
+    try {
+      const { data, error } = await supabase.functions.invoke('mp-subscription', {
+        body: {
+          action: 'verify_payment',
+          plan,
+          months,
+          paymentId: paymentId || null,
+          sessionStartMs: paymentSessionStart,
+        },
+      });
 
-    // Strategy 1: Direct payment lookup if we have paymentId
-    if (paymentId) {
-      try {
-        const targetUrl = `https://api.mercadopago.com/v1/payments/${paymentId}?_ts=${Date.now()}`;
-        const pResponse = await axios.get(`https://api.allorigins.win/raw?url=${encodeURIComponent(targetUrl)}&_ts=${Date.now()}`, {
-          headers: { Authorization: `Bearer ${MP_DEFAULT_TOKEN}` }
-        });
-        let paymentInfo = pResponse.data;
-        if (typeof paymentInfo === 'string') {
-          paymentInfo = JSON.parse(paymentInfo);
-        }
-        if (paymentInfo.status === 'approved' && paymentInfo.external_reference?.startsWith('sub_')) {
-          approvedPaymentFound = true;
-          const parts = paymentInfo.external_reference.split('_');
-          approvedPlan = (parts[1] || plan) as 'STANDARD' | 'PRO';
-          if (parts[3] === 'upgrade') {
-            approvedMonths = 0;
-          } else {
-            approvedMonths = parseInt(parts[3], 10) || months;
-          }
-        }
-      } catch (err) {
-        console.error('Error looking up payment directly:', err);
+      if (error || !data?.success || !data?.subActive || !data?.tenant) {
+        return { success: false };
       }
-    }
-
-    // Strategy 2: Search by external_reference
-    if (!approvedPaymentFound) {
-      // Check if it is an upgrade payment
-      const remainingDays = user?.subExpiresAt ? Math.max(1, Math.ceil((new Date(user.subExpiresAt).getTime() - new Date().getTime()) / (1000 * 60 * 60 * 24))) : 0;
-      const isUpgradeMode = user?.subActive && user?.plan === 'STANDARD' && plan === 'PRO';
-      const ref = isUpgradeMode 
-        ? `sub_PRO_${tenantId}_upgrade_${remainingDays}` 
-        : `sub_${plan}_${tenantId}_${months}`;
-
-      try {
-        const targetUrl = `https://api.mercadopago.com/v1/payments/search?external_reference=${ref}&_ts=${Date.now()}`;
-        const searchResponse = await axios.get(`https://api.allorigins.win/raw?url=${encodeURIComponent(targetUrl)}&_ts=${Date.now()}`, {
-          headers: { Authorization: `Bearer ${MP_DEFAULT_TOKEN}` }
-        });
-        let searchData = searchResponse.data;
-        if (typeof searchData === 'string') {
-          searchData = JSON.parse(searchData);
-        }
-        const approvedPayment = searchData.results?.find((p: any) => {
-          if (p.status !== 'approved') return false;
-          const approvalTime = new Date(p.date_approved || p.date_created).getTime();
-          // Allow up to 15 minutes of clock skew relative to paymentSessionStart
-          const sessionStartWithSkew = paymentSessionStart - (15 * 60 * 1000);
-          return approvalTime > sessionStartWithSkew;
-        });
-        if (approvedPayment) {
-          approvedPaymentFound = true;
-          const refUsed = approvedPayment.external_reference || ref;
-          const parts = refUsed.split('_');
-          approvedPlan = (parts[1] || plan) as 'STANDARD' | 'PRO';
-          if (parts[3] === 'upgrade') {
-            approvedMonths = 0;
-          } else {
-            approvedMonths = parseInt(parts[3], 10) || 1;
-          }
-        }
-      } catch (err) {
-        console.error('Error searching payments by external reference:', err);
-      }
-    }
-
-    if (approvedPaymentFound) {
-      // Get current Tenant details explicitly to avoid relation mapping issues
-      const { data: tenant, error: fetchErr } = await supabase
-        .from('Tenant')
-        .select('plan, subActive, subExpiresAt')
-        .eq('id', tenantId)
-        .single();
-
-      if (fetchErr) throw fetchErr;
-
-      let baseDate = new Date();
-      if (tenant?.plan !== 'FREE' && tenant?.subActive && tenant.subExpiresAt && new Date(tenant.subExpiresAt) > new Date()) {
-        baseDate = new Date(tenant.subExpiresAt);
-      }
-      
-      const isUpgradePayment = approvedPlan === 'PRO' && tenant?.plan === 'STANDARD' && tenant?.subActive;
-
-      if (!isUpgradePayment) {
-        baseDate.setMonth(baseDate.getMonth() + approvedMonths);
-      }
-
-      // Update Tenant on Supabase directly!
-      const { data: updatedTenant, error: updateErr } = await supabase
-        .from('Tenant')
-        .update({
-          subActive: true,
-          plan: approvedPlan,
-          subExpiresAt: isUpgradePayment ? tenant.subExpiresAt : baseDate.toISOString()
-        })
-        .eq('id', tenantId)
-        .select()
-        .single();
-
-      if (updateErr) throw updateErr;
-
-      const { count: salesCount } = await supabase
-        .from('Sale')
-        .select('*', { count: 'exact', head: true })
-        .eq('tenantId', tenantId);
 
       return {
         success: true,
@@ -150,16 +51,18 @@ const SubscriptionPay: React.FC = () => {
           email: user?.email,
           name: user?.name,
           role: user?.role,
-          tenantId: tenantId,
-          plan: updatedTenant.plan,
+          tenantId,
+          plan: data.tenant.plan,
           subActive: true,
-          subExpiresAt: updatedTenant.subExpiresAt,
-          salesCount: salesCount || 0
-        }
+          subExpiresAt: data.tenant.subExpiresAt,
+          salesCount: data.salesCount ?? user?.salesCount ?? 0,
+          onboardingCompleted: user?.onboardingCompleted,
+        },
       };
+    } catch (err) {
+      console.error('Error verifying subscription payment via Edge Function:', err);
+      return { success: false };
     }
-
-    return { success: false };
   };
 
   // Parse search params to pre-select plan & fetch prices
@@ -275,60 +178,25 @@ const SubscriptionPay: React.FC = () => {
     setError('');
     setPaymentSessionStart(Date.now());
     try {
-      const numMonths = selectedMonths;
-      const tenantId = user?.tenantId;
-      const isUpgradeMode = user?.subActive && user?.plan === 'STANDARD' && selectedPlan === 'PRO';
-      const remainingDays = user?.subExpiresAt ? Math.max(1, Math.ceil((new Date(user.subExpiresAt).getTime() - new Date().getTime()) / (1000 * 60 * 60 * 24))) : 0;
-      
-      const price = isUpgradeMode 
-        ? Math.max(150, Math.round(remainingDays * ((prices.price_pro - prices.price_standard) / 30))) 
-        : (selectedPlan === 'PRO' ? prices.price_pro : prices.price_standard);
-      const finalPrice = isUpgradeMode ? price : price * numMonths;
-
-      const title = isUpgradeMode 
-        ? `Upgrade KIOSNET Pro (${remainingDays} Días restantes)` 
-        : (selectedPlan === 'PRO' ? `Suscripción KIOSNET Pro (${numMonths} Mes${numMonths > 1 ? 'es' : ''})` : `Suscripción KIOSNET Estándar (${numMonths} Mes${numMonths > 1 ? 'es' : ''})`);
-
-      const planId = selectedPlan === 'PRO' ? 'kiosnet_subscription_pro' : 'kiosnet_subscription_standard';
-      const externalRef = isUpgradeMode 
-        ? `sub_PRO_${tenantId}_upgrade_${remainingDays}` 
-        : `sub_${selectedPlan}_${tenantId}_${numMonths}`;
-
-      const mpResponse = await axios.post(
-        'https://api.mercadopago.com/checkout/preferences',
-        {
-          items: [
-            {
-              id: planId,
-              title: title,
-              quantity: 1,
-              unit_price: finalPrice,
-              currency_id: 'ARS'
-            }
-          ],
-          back_urls: {
-            success: `${window.location.origin}/dashboard?sub=success&plan=${selectedPlan}&months=${isUpgradeMode ? 0 : numMonths}`,
-            failure: `${window.location.origin}/dashboard?sub=failure`,
-            pending: `${window.location.origin}/dashboard?sub=pending`
-          },
-          auto_return: 'approved',
-          external_reference: externalRef
+      const { data, error: fnError } = await supabase.functions.invoke('mp-subscription', {
+        body: {
+          action: 'create_preference',
+          plan: selectedPlan,
+          months: selectedMonths,
+          origin: window.location.origin,
         },
-        {
-          headers: {
-            Authorization: `Bearer ${MP_DEFAULT_TOKEN}`
-          }
-        }
-      );
+      });
 
-      const initPoint = mpResponse.data.init_point;
-      
+      if (fnError || !data?.init_point) {
+        throw new Error(data?.error || fnError?.message || 'Error al generar el enlace de pago en Mercado Pago.');
+      }
+
       // Save plan/months to localStorage BEFORE redirect so we can use them when MP returns
       localStorage.setItem('kiosnet_pending_plan', selectedPlan);
-      localStorage.setItem('kiosnet_pending_months', String(isUpgradeMode ? 0 : selectedMonths));
+      localStorage.setItem('kiosnet_pending_months', String(data.isUpgradeMode ? 0 : selectedMonths));
 
       // Redirect current tab to MP (enables native app deep-link on mobile)
-      window.location.href = initPoint;
+      window.location.href = data.init_point;
     } catch (err: any) {
       console.error(err);
       setError(err.message || 'Error al conectar con Mercado Pago. Inténtalo de nuevo.');
@@ -346,55 +214,22 @@ const SubscriptionPay: React.FC = () => {
     }
     setError('');
     try {
-      const numMonths = selectedMonths;
-      const tenantId = user?.tenantId;
-      const isUpgradeMode = user?.subActive && user?.plan === 'STANDARD' && selectedPlan === 'PRO';
-      const remainingDays = user?.subExpiresAt ? Math.max(1, Math.ceil((new Date(user.subExpiresAt).getTime() - new Date().getTime()) / (1000 * 60 * 60 * 24))) : 0;
-      
-      const price = isUpgradeMode 
-        ? Math.max(150, Math.round(remainingDays * ((prices.price_pro - prices.price_standard) / 30))) 
-        : (selectedPlan === 'PRO' ? prices.price_pro : prices.price_standard);
-      const finalPrice = isUpgradeMode ? price : price * numMonths;
-
-      const title = isUpgradeMode 
-        ? `Upgrade KIOSNET Pro (${remainingDays} Días restantes)` 
-        : (selectedPlan === 'PRO' ? `Suscripción KIOSNET Pro (${numMonths} Mes${numMonths > 1 ? 'es' : ''})` : `Suscripción KIOSNET Estándar (${numMonths} Mes${numMonths > 1 ? 'es' : ''})`);
-
-      const planId = selectedPlan === 'PRO' ? 'kiosnet_subscription_pro' : 'kiosnet_subscription_standard';
-      const externalRef = isUpgradeMode 
-        ? `sub_PRO_${tenantId}_upgrade_${remainingDays}` 
-        : `sub_${selectedPlan}_${tenantId}_${numMonths}`;
-
-      const mpResponse = await axios.post(
-        'https://api.mercadopago.com/checkout/preferences',
-        {
-          items: [
-            {
-              id: planId,
-              title: title,
-              quantity: 1,
-              unit_price: finalPrice,
-              currency_id: 'ARS'
-            }
-          ],
-          back_urls: {
-            success: `${window.location.origin}/dashboard?sub=success&plan=${selectedPlan}&months=${isUpgradeMode ? 0 : numMonths}`,
-            failure: `${window.location.origin}/dashboard?sub=failure`,
-            pending: `${window.location.origin}/dashboard?sub=pending`
-          },
-          auto_return: 'approved',
-          external_reference: externalRef
+      const { data, error: fnError } = await supabase.functions.invoke('mp-subscription', {
+        body: {
+          action: 'create_preference',
+          plan: selectedPlan,
+          months: selectedMonths,
+          origin: window.location.origin,
         },
-        {
-          headers: {
-            Authorization: `Bearer ${MP_DEFAULT_TOKEN}`
-          }
-        }
-      );
+      });
 
-      const initPoint = mpResponse.data.init_point;
+      if (fnError || !data?.init_point) {
+        throw new Error(data?.error || fnError?.message || 'Error al generar QR en Mercado Pago.');
+      }
+
+      const initPoint = data.init_point;
       const qrImage = `https://api.qrserver.com/v1/create-qr-code/?size=250x250&data=${encodeURIComponent(initPoint)}`;
-      
+
       setQrImageUrl(qrImage);
       setQrCodeUrl(initPoint);
       setPaymentOpened(true);

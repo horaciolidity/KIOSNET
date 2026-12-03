@@ -32,7 +32,6 @@ import { supabase } from '../../utils/supabaseClient';
 import { useInventoryStore } from '../../store/useInventoryStore';
 import { useCustomerStore } from '../../store/useCustomerStore';
 import AudioHelper from '../../utils/audioHelper';
-import axios from 'axios';
 
 interface LayoutProps {
   children: React.ReactNode;
@@ -122,6 +121,7 @@ const Layout: React.FC<LayoutProps> = ({ children }) => {
   }, [location.pathname]);
 
   // Activate subscription when Mercado Pago redirects back to app with ?sub=success
+  // Verification & Tenant update happen exclusively on the server (Edge Function mp-subscription).
   useEffect(() => {
     const params = new URLSearchParams(location.search);
     const subStatus = params.get('sub');
@@ -129,110 +129,23 @@ const Layout: React.FC<LayoutProps> = ({ children }) => {
     if (subStatus === 'success' && user) {
       const plan = (params.get('plan') || localStorage.getItem('kiosnet_pending_plan') || 'STANDARD') as 'STANDARD' | 'PRO';
       const months = parseInt(params.get('months') || localStorage.getItem('kiosnet_pending_months') || '1', 10) || 1;
-      const paymentId = params.get('payment_id');
+      const paymentId = params.get('payment_id') || params.get('collection_id');
 
       const activateSub = async () => {
-        const maxRetries = 5;
-        let attempt = 0;
+        const maxRetries = 4;
 
-        const tryActivate = async (): Promise<boolean> => {
-          attempt++;
-          const tenantId = user.tenantId;
-          const mpToken = 'APP_USR-4849164774633719-051714-00b8cfd0d13fdaf15a8646fe8447a2cc-345296566';
-          let approvedPaymentFound = false;
-          let approvedPlan = plan;
-          let approvedMonths = months;
-          let isUpgradePayment = false;
-
-          // Fetch tenant first to read current date and plan details
-          const { data: tenant, error: fetchErr } = await supabase
-            .from('Tenant')
-            .select('*')
-            .eq('id', tenantId)
-            .single();
-
-          if (fetchErr) throw fetchErr;
-
+        for (let attempt = 1; attempt <= maxRetries; attempt++) {
           try {
-            // Strategy 1: Direct payment lookup if we have paymentId
-            if (paymentId) {
-              const targetUrl = `https://api.mercadopago.com/v1/payments/${paymentId}?_ts=${Date.now()}`;
-              const pResponse = await axios.get(`https://api.allorigins.win/raw?url=${encodeURIComponent(targetUrl)}&_ts=${Date.now()}`, {
-                headers: { Authorization: `Bearer ${mpToken}` }
-              });
-              const paymentInfo = pResponse.data;
-              if (paymentInfo.status === 'approved' && paymentInfo.external_reference?.startsWith('sub_')) {
-                approvedPaymentFound = true;
-                const parts = paymentInfo.external_reference.split('_');
-                approvedPlan = (parts[1] || plan) as 'STANDARD' | 'PRO';
-                if (parts[3] === 'upgrade') {
-                  isUpgradePayment = true;
-                  approvedMonths = 0;
-                } else {
-                  approvedMonths = parseInt(parts[3], 10) || months;
-                }
-              }
-            }
+            const { data, error } = await supabase.functions.invoke('mp-subscription', {
+              body: {
+                action: 'verify_payment',
+                plan,
+                months,
+                paymentId,
+              },
+            });
 
-            // Strategy 2: Search by external_reference
-            if (!approvedPaymentFound) {
-              const remainingDays = tenant?.subExpiresAt ? Math.max(1, Math.ceil((new Date(tenant.subExpiresAt).getTime() - new Date().getTime()) / (1000 * 60 * 60 * 24))) : 0;
-              const isUpgradeMode = months === 0 || (tenant?.subActive && tenant?.plan === 'STANDARD' && plan === 'PRO');
-              const ref = isUpgradeMode 
-                ? `sub_PRO_${tenantId}_upgrade_${remainingDays}` 
-                : `sub_${plan}_${tenantId}_${months}`;
-                
-              const targetUrl = `https://api.mercadopago.com/v1/payments/search?external_reference=${ref}&_ts=${Date.now()}`;
-              const searchResponse = await axios.get(`https://api.allorigins.win/raw?url=${encodeURIComponent(targetUrl)}&_ts=${Date.now()}`, {
-                headers: { Authorization: `Bearer ${mpToken}` }
-              });
-              const approvedPayment = searchResponse.data.results?.find((p: any) => p.status === 'approved');
-              if (approvedPayment) {
-                approvedPaymentFound = true;
-                const refUsed = approvedPayment.external_reference || ref;
-                const parts = refUsed.split('_');
-                approvedPlan = (parts[1] || plan) as 'STANDARD' | 'PRO';
-                if (parts[3] === 'upgrade') {
-                  isUpgradePayment = true;
-                  approvedMonths = 0;
-                } else {
-                  approvedMonths = parseInt(parts[3], 10) || 1;
-                }
-              }
-            }
-
-            if (approvedPaymentFound) {
-              let baseDate = new Date();
-              if (tenant?.plan !== 'FREE' && tenant?.subActive && tenant.subExpiresAt && new Date(tenant.subExpiresAt) > new Date()) {
-                baseDate = new Date(tenant.subExpiresAt);
-              }
-
-              const updatePayload: any = {
-                subActive: true,
-                plan: approvedPlan
-              };
-
-              if (!isUpgradePayment) {
-                baseDate.setMonth(baseDate.getMonth() + approvedMonths);
-                updatePayload.subExpiresAt = baseDate.toISOString();
-              } else {
-                updatePayload.subExpiresAt = tenant?.subExpiresAt || new Date(Date.now() + 30 * 24 * 3600 * 1000).toISOString();
-              }
-
-              const { data: updatedTenant, error: updateErr } = await supabase
-                .from('Tenant')
-                .update(updatePayload)
-                .eq('id', tenantId)
-                .select()
-                .single();
-
-              if (updateErr) throw updateErr;
-
-              const { count: salesCount } = await supabase
-                .from('Sale')
-                .select('*', { count: 'exact', head: true })
-                .eq('tenantId', tenantId);
-
+            if (!error && data?.success && data?.subActive && data?.tenant) {
               localStorage.removeItem('kiosnet_pending_plan');
               localStorage.removeItem('kiosnet_pending_months');
 
@@ -241,86 +154,28 @@ const Layout: React.FC<LayoutProps> = ({ children }) => {
                 email: user.email,
                 name: user.name,
                 role: user.role,
-                tenantId: tenantId,
-                plan: updatedTenant.plan,
+                tenantId: user.tenantId,
+                plan: data.tenant.plan,
                 subActive: true,
-                subExpiresAt: updatedTenant.subExpiresAt,
-                salesCount: salesCount || 0
+                subExpiresAt: data.tenant.subExpiresAt,
+                salesCount: data.salesCount ?? user.salesCount ?? 0,
+                onboardingCompleted: user.onboardingCompleted,
               }, token || '');
 
               navigate(location.pathname, { replace: true });
-              return true;
+              return;
             }
           } catch (err) {
-            console.error(`Activation attempt ${attempt} failed:`, err);
+            console.error(`Subscription verification attempt ${attempt} failed:`, err);
           }
-          return false;
-        };
 
-        // Try activate with retries
-        for (let i = 0; i < maxRetries; i++) {
-          const success = await tryActivate();
-          if (success) return;
-          if (i < maxRetries - 1) {
-            await new Promise(resolve => setTimeout(resolve, 3000));
+          if (attempt < maxRetries) {
+            await new Promise((resolve) => setTimeout(resolve, 3000));
           }
         }
 
-        // Fallback: Direct activation if MP redirects but API search is delayed
-        try {
-          console.warn('Fallback direct activation activated');
-          const tenantId = user.tenantId;
-          const { data: tenant, error: fetchErr } = await supabase
-            .from('Tenant')
-            .select('*')
-            .eq('id', tenantId)
-            .single();
-
-          if (!fetchErr && tenant) {
-            let baseDate = new Date();
-            if (tenant.subActive && tenant.subExpiresAt && new Date(tenant.subExpiresAt) > new Date()) {
-              baseDate = new Date(tenant.subExpiresAt);
-            }
-            baseDate.setMonth(baseDate.getMonth() + months);
-
-            const { data: updatedTenant, error: updateErr } = await supabase
-              .from('Tenant')
-              .update({
-                subActive: true,
-                plan: plan,
-                subExpiresAt: baseDate.toISOString()
-              })
-              .eq('id', tenantId)
-              .select()
-              .single();
-
-            if (!updateErr && updatedTenant) {
-              const { count: salesCount } = await supabase
-                .from('Sale')
-                .select('*', { count: 'exact', head: true })
-                .eq('tenantId', tenantId);
-
-              localStorage.removeItem('kiosnet_pending_plan');
-              localStorage.removeItem('kiosnet_pending_months');
-
-              setAuth({
-                id: user.id,
-                email: user.email,
-                name: user.name,
-                role: user.role,
-                tenantId: tenantId,
-                plan: updatedTenant.plan,
-                subActive: true,
-                subExpiresAt: updatedTenant.subExpiresAt,
-                salesCount: salesCount || 0
-              }, token || '');
-
-              navigate(location.pathname, { replace: true });
-            }
-          }
-        } catch (fallbackErr) {
-          console.error('Fallback activation failed:', fallbackErr);
-        }
+        // Si MP demoró en reportar el pago, limpiamos los query params sin activar sin verificación.
+        navigate(location.pathname, { replace: true });
       };
 
       activateSub();
