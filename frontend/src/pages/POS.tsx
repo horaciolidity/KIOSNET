@@ -102,7 +102,7 @@ const CATEGORY_EMOJIS: Record<ProductCategory, string> = {
 const POS: React.FC = () => {
   const { products } = useInventoryStore();
   const { businessInfo, scaleConfig } = useSettingsStore();
-  const { session, addTransaction } = useCashStore();
+  const { session, appendTransactionsLocally } = useCashStore();
   const { customers } = useCustomerStore();
   const { user } = useAuthStore();
   const [cart, setCart] = useState<CartItem[]>([]);
@@ -252,11 +252,6 @@ const POS: React.FC = () => {
 
   const lineIsWholesale = (item: CartItem) => hasWholesalePrice(item) && getItemPrice(item) !== item.price;
 
-  // Un mismo producto puede estar en varias líneas (pack + suelto): el stock
-  // debe descontarse por producto, no por línea.
-  const totalQtyForProduct = (productId: string) =>
-    cart.filter(item => item.id === productId).reduce((sum, item) => sum + item.quantity, 0);
-
   // Duplica la línea justo debajo para poder cobrar el mismo producto con el otro
   // tipo de precio: si estaba en mayorista crea una línea suelta (minorista, 1 ud)
   // y si estaba en minorista crea una línea pack (mayorista, cantidad mínima).
@@ -381,6 +376,54 @@ const POS: React.FC = () => {
     }
   }, [cart, total, paymentMethod, isWaitingForMP, change, amountPaid, isFinished, mpInitPoint, mpQrData, mpQrImage, isPro]);
 
+  const applySaleRpcResult = (rpcData: any) => {
+    if (!rpcData) return;
+
+    // 1. Actualizar stocks exactos devueltos por PostgreSQL (sin recargar todo el catálogo)
+    if (Array.isArray(rpcData.updatedStocks) && rpcData.updatedStocks.length > 0) {
+      const stockMap = new Map<string, number>(
+        rpcData.updatedStocks.map((s: any) => [String(s.productId), Number(s.stock)])
+      );
+      useInventoryStore.setState((state) => ({
+        products: state.products.map((p) =>
+          stockMap.has(p.id) ? { ...p, stock: stockMap.get(p.id)! } : p
+        ),
+      }));
+    }
+
+    // 2. Actualizar saldo exacto del cliente si hubo Cuenta Corriente
+    if (rpcData.customerId && rpcData.customerBalance != null) {
+      const nextBalance = Number(rpcData.customerBalance);
+      useCustomerStore.setState((state) => ({
+        customers: state.customers.map((c) =>
+          c.id === rpcData.customerId
+            ? { ...c, debt: nextBalance, lastPurchase: new Date().toISOString() }
+            : c
+        ),
+      }));
+    }
+
+    // 3. Incorporar movimientos de caja creados por PostgreSQL en memoria local
+    if (Array.isArray(rpcData.movements) && rpcData.movements.length > 0) {
+      const mapped = rpcData.movements.map((m: any) => ({
+        id: m.id,
+        registerId: m.registerId || rpcData.registerId,
+        type: 'VENTA' as const,
+        amount: Number(m.amount),
+        method: m.method,
+        profit: m.profit != null ? Number(m.profit) : undefined,
+        description: m.description,
+        details: m.details ?? undefined,
+        timestamp: m.createdAt
+          ? (String(m.createdAt).includes('Z') || String(m.createdAt).includes('+')
+              ? String(m.createdAt)
+              : String(m.createdAt).replace(' ', 'T') + 'Z')
+          : new Date().toISOString(),
+      }));
+      appendTransactionsLocally(mapped, rpcData.registerId);
+    }
+  };
+
   const finalizeTransaction = async () => {
     if (!user) {
       alert('Debe iniciar sesión para realizar ventas.');
@@ -388,48 +431,9 @@ const POS: React.FC = () => {
     }
 
     try {
-      // 1. Subscription verification (bypassed if already active Standard/Pro to avoid blocking database queries)
-      const isLocallyActive = Boolean(user?.subActive && user?.subExpiresAt && new Date(user.subExpiresAt) > new Date() && user?.plan !== 'FREE');
-
-      if (!isLocallyActive) {
-        const [{ count: salesCount }, { data: liveTenant }] = await Promise.all([
-          supabase
-            .from('Sale')
-            .select('*', { count: 'exact', head: true })
-            .eq('tenantId', user.tenantId),
-          supabase
-            .from('Tenant')
-            .select('plan, subActive, subExpiresAt')
-            .eq('id', user.tenantId)
-            .single()
-        ]);
-
-        const effectivePlan = liveTenant?.plan || user?.plan || 'FREE';
-        const liveExpiresAt = liveTenant?.subExpiresAt || user?.subExpiresAt;
-        const isLiveExpired = liveExpiresAt ? new Date(liveExpiresAt) <= new Date() : false;
-        const hasLiveActiveSub = Boolean(liveTenant?.subActive && !isLiveExpired);
-        const isLiveTrialActive = effectivePlan === 'FREE' && !isLiveExpired && ((salesCount ?? 0) < 50);
-        const isLiveBlocked = !hasLiveActiveSub && !isLiveTrialActive;
-
-        // Auto-sync database if it expired
-        if (liveTenant?.subActive && isLiveExpired) {
-          supabase
-            .from('Tenant')
-            .update({ subActive: false })
-            .eq('id', user.tenantId)
-            .then();
-          useAuthStore.getState().setSubscriptionActive(false);
-        }
-
-        if (isLiveBlocked) {
-          alert('Tu período de facturación ha vencido o has alcanzado el límite de ventas permitidas. Por favor, activa o renueva tu suscripción para continuar.');
-          return;
-        }
-      }
-
       const newSaleId = crypto.randomUUID();
 
-      // Payment breakdown: single method or a combination of methods (MIXTO)
+      // Desglose de pago: simple o mixto
       const isMixed = paymentMethod === 'MIXTO';
       const paymentParts = isMixed
         ? splitItems
@@ -445,113 +449,22 @@ const POS: React.FC = () => {
       const salePaymentCode: 'CASH' | 'TRANSFER' | 'CREDIT' =
         cashPart > 0 ? 'CASH' : creditPart >= total - 0.05 ? 'CREDIT' : 'TRANSFER';
 
-      // 2. Optimistic UI update: reduce stock immediately in memory
-      useInventoryStore.setState((state) => ({
-        products: state.products.map(p => {
-          const qty = totalQtyForProduct(p.id);
-          return qty > 0 ? { ...p, stock: Math.max(0, p.stock - qty) } : p;
-        })
-      }));
-
-      if (creditPart > 0 && selectedCustomerId) {
-        useCustomerStore.setState((state) => ({
-          customers: state.customers.map(c => c.id === selectedCustomerId ? { ...c, debt: (c.debt || 0) + creditPart } : c)
-        }));
-      }
-
-      // 3. Insert Sale header first (required so SaleItem foreign key constraint is satisfied)
-      const { error: saleErr } = await supabase
-        .from('Sale')
-        .insert({
-          id: newSaleId,
-          total: Number(total),
-          subtotal: Number(total),
-          discount: 0,
-          paymentMethod: salePaymentCode,
-          customerId: selectedCustomerId || null,
-          sellerId: user.id,
-          tenantId: user.tenantId,
-          receivedAmount: receivedCash,
-          changeAmount: saleChange,
-          status: 'COMPLETED',
-          updatedAt: new Date().toISOString()
-        });
-
-      if (saleErr) throw saleErr;
-
-      // 4. In parallel: insert SaleItems, update stock for all products, and update customer debt
-      const itemsInsertPromise = supabase
-        .from('SaleItem')
-        .insert(cart.map(item => ({
-          id: crypto.randomUUID(),
-          saleId: newSaleId,
-          productId: item.id,
-          quantity: Number(item.quantity),
-          price: Number(getItemPrice(item)),
-          costPrice: Number(item.costPrice)
-        })));
-
-      const productIds = Array.from(new Set(cart.map(item => item.id)));
-      const stockUpdatePromises = productIds.map((productId) => {
-        const localProd = products.find(p => p.id === productId);
-        const fallbackProd = cart.find(item => item.id === productId);
-        const currentStock = localProd ? localProd.stock : (fallbackProd?.stock ?? 0);
-        return supabase
-          .from('Product')
-          .update({ stock: Math.max(0, currentStock - totalQtyForProduct(productId)) })
-          .eq('id', productId);
-      });
-
-      const customerUpdatePromise = (creditPart > 0 && selectedCustomerId)
-        ? (async () => {
-          const { data: cust, error: custFetchErr } = await supabase
-            .from('Customer')
-            .select('balance')
-            .eq('id', selectedCustomerId)
-            .eq('tenantId', user.tenantId)
-            .single();
-          if (custFetchErr) return { error: custFetchErr };
-          const currentBalance = Number(cust?.balance) || 0;
-          return supabase
-            .from('Customer')
-            .update({ balance: Number((currentBalance + creditPart).toFixed(2)) })
-            .eq('id', selectedCustomerId)
-            .eq('tenantId', user.tenantId);
-        })()
-        : Promise.resolve({ error: null });
-
-      // Wait for items, stock updates, and customer balance in parallel
-      const results = await Promise.all([
-        itemsInsertPromise,
-        customerUpdatePromise,
-        ...stockUpdatePromises
-      ]);
-      const itemsRes = results[0];
-      const customerRes = results[1];
-
-      if (itemsRes && (itemsRes as any).error) throw (itemsRes as any).error;
-      if (customerRes && (customerRes as any).error) {
-        console.error('Error updating customer balance:', (customerRes as any).error);
-        alert('La venta se registró, pero no se pudo actualizar la deuda del cliente. Revisa el saldo en Clientes.');
-      }
-
-      // 4. INSTANT TRANSITION: Open invoice & options modal immediately!
-      setSaleId(newSaleId);
-      setIsFinished(true);
-      AudioHelper.playSuccessBeep();
-      setIsWaitingForMP(false);
-      setIsSubmitting(false);
-
-      // 5. Register in cash store — one movement per payment method so arqueos stay exact
       const customer = customers.find(c => c.id === selectedCustomerId);
       const customerName = customer ? customer.name : '';
       const mixedLabel = isMixed
         ? paymentParts.map(p => `${p.label} $${p.amount.toLocaleString()}`).join(' + ')
         : '';
 
+      const detailsItems = cart.map(item => ({
+        name: item.name,
+        quantity: item.quantity,
+        price: getItemPrice(item),
+        priceMode: item.priceMode,
+        category: item.category
+      }));
+
       let allocatedProfit = 0;
-      for (let index = 0; index < paymentParts.length; index++) {
-        const part = paymentParts[index];
+      const movementsPayload = paymentParts.map((part, index) => {
         const isLastPart = index === paymentParts.length - 1;
         let partProfit: number;
         if (isLastPart) {
@@ -561,34 +474,61 @@ const POS: React.FC = () => {
           allocatedProfit = parseFloat((allocatedProfit + partProfit).toFixed(2));
         }
 
-        // Sequential so the running cash balance accumulates correctly across parts.
-        await addTransaction({
-          type: 'VENTA',
+        return {
           amount: part.amount,
           profit: partProfit,
           method: part.method,
           description: `Venta ${newSaleId}${customerName ? ` (Cliente: ${customerName})` : ''}${note ? ' - ' + note : ''}${isMixed ? ` · Mixto: ${mixedLabel}` : ''}`,
           details: {
-            items: cart.map(item => ({
-              name: item.name,
-              quantity: item.quantity,
-              price: getItemPrice(item),
-              priceMode: item.priceMode,
-              category: item.category
-            })),
+            items: detailsItems,
             saleId: newSaleId,
             note: note,
             customerId: selectedCustomerId,
             ...(isMixed ? { mixed: true, breakdown: paymentParts } : {})
           }
-        });
+        };
+      });
+
+      // ÚNICA llamada RPC atómica en PostgreSQL (valida suscripción, caja, stock estricto, cliente y registra todo)
+      const { data: rpcResult, error: rpcError } = await supabase.rpc('process_sale', {
+        p_payload: {
+          saleId: newSaleId,
+          total: Number(total),
+          subtotal: Number(total),
+          discount: 0,
+          paymentMethod: salePaymentCode,
+          customerId: selectedCustomerId || null,
+          receivedAmount: receivedCash,
+          changeAmount: saleChange,
+          creditAmount: creditPart,
+          items: cart.map(item => ({
+            productId: item.id,
+            quantity: Number(item.quantity),
+            price: Number(getItemPrice(item)),
+            costPrice: Number(item.costPrice)
+          })),
+          movements: movementsPayload
+        }
+      });
+
+      if (rpcError) {
+        // Si falló por stock insuficiente o desactualizado, refrescamos el catálogo para mostrar el stock real
+        if (/stock insuficiente|ya no existe|desactivado/i.test(rpcError.message || '')) {
+          useInventoryStore.getState().fetchProducts().catch(console.error);
+        }
+        throw rpcError;
       }
 
-      // 6. Background sync to maintain perfect state without freezing UI
-      useInventoryStore.getState().fetchProducts().catch(console.error);
-      useCustomerStore.getState().fetchCustomers().catch(console.error);
+      // Actualizar estado local con los valores exactos devueltos por PostgreSQL
+      applySaleRpcResult(rpcResult);
 
-      // Dynamic database-backed salesCount increment
+      setSaleId(rpcResult?.saleId || newSaleId);
+      setIsFinished(true);
+      AudioHelper.playSuccessBeep();
+      setIsWaitingForMP(false);
+      setIsSubmitting(false);
+
+      // Incrementar salesCount local
       const currentAuth = useAuthStore.getState();
       if (currentAuth.user) {
         currentAuth.setAuth({
@@ -600,7 +540,7 @@ const POS: React.FC = () => {
       useSettingsStore.getState().incrementSales();
     } catch (error: any) {
       console.error('Error finalizando la venta:', error);
-      alert(`Hubo un error al procesar la venta: ${error.message || 'Error inesperado'}`);
+      alert(error.message || 'Hubo un error al procesar la venta.');
       setIsSubmitting(false);
     }
   };
@@ -612,83 +552,76 @@ const POS: React.FC = () => {
     }
 
     try {
-      // 1. Optimistic local stock update
-      useInventoryStore.setState((state) => ({
-        products: state.products.map(p => {
-          const qty = totalQtyForProduct(p.id);
-          return qty > 0 ? { ...p, stock: Math.max(0, p.stock - qty) } : p;
-        })
-      }));
+      const customer = customers.find(c => c.id === selectedCustomerId);
+      const customerName = customer ? customer.name : '';
 
-      // 2. Mark sale as completed, insert items & decrement physical stock in parallel
-      const saleUpdatePromise = supabase
-        .from('Sale')
-        .update({ status: 'COMPLETED' })
-        .eq('id', targetSaleId);
-
-      const itemsPromise = supabase
-        .from('SaleItem')
-        .insert(cart.map(item => ({
-          id: crypto.randomUUID(),
-          saleId: targetSaleId,
-          productId: item.id,
-          quantity: Number(item.quantity),
-          price: Number(getItemPrice(item)),
-          costPrice: Number(item.costPrice)
-        })));
-
-      const productIds = Array.from(new Set(cart.map(item => item.id)));
-      const stockPromises = productIds.map((productId) => {
-        const localProd = products.find(p => p.id === productId);
-        const fallbackProd = cart.find(item => item.id === productId);
-        const currentStock = localProd ? localProd.stock : (fallbackProd?.stock ?? 0);
-        return supabase
-          .from('Product')
-          .update({ stock: Math.max(0, currentStock - totalQtyForProduct(productId)) })
-          .eq('id', productId);
+      const { data: rpcResult, error: rpcError } = await supabase.rpc('process_sale', {
+        p_payload: {
+          existingSaleId: targetSaleId,
+          total: Number(total),
+          subtotal: Number(total),
+          discount: 0,
+          paymentMethod: 'TRANSFER',
+          customerId: selectedCustomerId || null,
+          receivedAmount: Number(total),
+          changeAmount: 0,
+          creditAmount: 0,
+          items: cart.map(item => ({
+            productId: item.id,
+            quantity: Number(item.quantity),
+            price: Number(getItemPrice(item)),
+            costPrice: Number(item.costPrice)
+          })),
+          movements: [
+            {
+              amount: total,
+              profit: profit,
+              method: 'MERCADOPAGO',
+              description: `Venta QR MP ${targetSaleId.substring(0, 8)} ${customerName ? `(Cliente: ${customerName})` : ''} ${note ? '- ' + note : ''}`,
+              details: {
+                items: cart.map(item => ({
+                  name: item.name,
+                  quantity: item.quantity,
+                  price: getItemPrice(item),
+                  priceMode: item.priceMode,
+                  category: item.category
+                })),
+                saleId: targetSaleId,
+                note: 'Cobro con QR Mercado Pago',
+                customerId: selectedCustomerId
+              }
+            }
+          ]
+        }
       });
 
-      await Promise.all([saleUpdatePromise, itemsPromise, ...stockPromises]);
+      if (rpcError) {
+        if (/stock insuficiente|ya no existe|desactivado/i.test(rpcError.message || '')) {
+          useInventoryStore.getState().fetchProducts().catch(console.error);
+        }
+        throw rpcError;
+      }
 
-      // 3. INSTANT TRANSITION: Open invoice & options immediately!
+      applySaleRpcResult(rpcResult);
+
       setIsFinished(true);
       setIsWaitingForMP(false);
       setMpInitPoint('');
       setMpQrData('');
       setMpQrImage('');
       AudioHelper.playSuccessBeep();
+
+      const currentAuth = useAuthStore.getState();
+      if (currentAuth.user) {
+        currentAuth.setAuth({
+          ...currentAuth.user,
+          salesCount: (currentAuth.user.salesCount || 0) + 1
+        }, currentAuth.token || '');
+      }
       useSettingsStore.getState().incrementSales();
-
-      // 4. Register local cash transaction
-      const customer = customers.find(c => c.id === selectedCustomerId);
-      const customerName = customer ? customer.name : '';
-
-      addTransaction({
-        type: 'VENTA',
-        amount: total,
-        profit: profit,
-        method: 'MERCADOPAGO',
-        description: `Venta QR MP ${targetSaleId.substring(0, 8)} ${customerName ? `(Cliente: ${customerName})` : ''} ${note ? '- ' + note : ''}`,
-        details: {
-          items: cart.map(item => ({
-            name: item.name,
-            quantity: item.quantity,
-            price: getItemPrice(item),
-            priceMode: item.priceMode,
-            category: item.category
-          })),
-          saleId: targetSaleId,
-          note: 'Cobro con QR Mercado Pago',
-          customerId: selectedCustomerId
-        }
-      });
-
-      // 5. Background sync
-      useInventoryStore.getState().fetchProducts().catch(console.error);
-      useCustomerStore.getState().fetchCustomers().catch(console.error);
-    } catch (err) {
+    } catch (err: any) {
       console.error('Error aprobando venta:', err);
-      alert('Error registrando la venta. Revise la conexión e intente nuevamente.');
+      alert(err?.message || 'Error registrando la venta. Revise la conexión e intente nuevamente.');
     }
   };
 

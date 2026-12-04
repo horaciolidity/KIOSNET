@@ -36,6 +36,7 @@ interface CashState {
   openBox: (amount: number) => Promise<void>;
   closeBox: (amount: number) => Promise<void>;
   addTransaction: (transaction: Omit<CashTransaction, 'id' | 'timestamp'>) => Promise<void>;
+  appendTransactionsLocally: (transactions: CashTransaction[], registerId?: string) => void;
 }
 
 function parseUtcDateString(dateStr: string): string {
@@ -285,36 +286,15 @@ export const useCashStore = create<CashState>((set, get) => ({
 
     set({ loading: true });
     try {
-      const { data: reg, error: regError } = await supabase
-        .from('CashRegister')
-        .insert({
-          id: crypto.randomUUID(),
-          userId: user.id,
-          tenantId: user.tenantId,
-          openingBalance: amount,
-          status: 'OPEN',
-          notes: 'Apertura de Caja'
-        })
-        .select()
-        .single();
+      const { data, error } = await supabase.rpc('open_cash_register', {
+        p_opening_balance: amount,
+        p_notes: 'Apertura de Caja',
+      });
 
-      if (regError) throw regError;
+      if (error) throw error;
 
-      const { data: openMovement, error: movError } = await supabase
-        .from('CashMovement')
-        .insert({
-          id: crypto.randomUUID(),
-          registerId: reg.id,
-          tenantId: user.tenantId,
-          amount,
-          type: 'IN',
-          paymentMethod: 'EFECTIVO',
-          description: 'Apertura de Caja'
-        })
-        .select()
-        .single();
-
-      if (movError) throw movError;
+      const reg = data.register;
+      const openMovement = data.movement;
 
       const openTx: CashTransaction = {
         id: openMovement.id,
@@ -323,7 +303,7 @@ export const useCashStore = create<CashState>((set, get) => ({
         amount: amount,
         method: 'EFECTIVO',
         description: 'Apertura de Caja',
-        timestamp: openMovement.createdAt
+        timestamp: parseUtcDateString(openMovement.createdAt),
       };
 
       set({
@@ -335,10 +315,10 @@ export const useCashStore = create<CashState>((set, get) => ({
           openingBalance: amount,
           closingBalance: 0,
           currentBalance: amount,
-          transactions: [openTx]
+          transactions: [openTx],
         },
         history: [openTx, ...get().history],
-        loading: false
+        loading: false,
       });
     } catch (error: any) {
       console.error('Error opening cash register in Supabase:', error);
@@ -351,36 +331,17 @@ export const useCashStore = create<CashState>((set, get) => ({
     const session = get().session;
     if (!session.isOpen || session.id === '1') return;
 
-    const user = useAuthStore.getState().user;
     set({ loading: true });
     try {
-      const { error: regError } = await supabase
-        .from('CashRegister')
-        .update({
-          closingBalance: amount,
-          status: 'CLOSED',
-          closedAt: new Date().toISOString(),
-          notes: 'Cierre de Caja'
-        })
-        .eq('id', session.id);
+      const { data, error } = await supabase.rpc('close_cash_register', {
+        p_register_id: session.id,
+        p_closing_balance: amount,
+        p_notes: 'Cierre de Caja',
+      });
 
-      if (regError) throw regError;
+      if (error) throw error;
 
-      const { data: closeMovement, error: movError } = await supabase
-        .from('CashMovement')
-        .insert({
-          id: crypto.randomUUID(),
-          registerId: session.id,
-          tenantId: user?.tenantId,
-          amount,
-          type: 'OUT',
-          paymentMethod: 'EFECTIVO',
-          description: 'Cierre de Caja'
-        })
-        .select()
-        .single();
-
-      if (movError) throw movError;
+      const closeMovement = data.movement;
 
       const closeTx: CashTransaction = {
         id: closeMovement.id,
@@ -389,24 +350,50 @@ export const useCashStore = create<CashState>((set, get) => ({
         amount: amount,
         method: 'EFECTIVO',
         description: 'Cierre de Caja',
-        timestamp: parseUtcDateString(closeMovement.createdAt)
+        timestamp: parseUtcDateString(closeMovement.createdAt),
       };
 
       set({
         session: {
           ...session,
           isOpen: false,
-          closedAt: new Date().toISOString(),
-          closingBalance: amount
+          closedAt: data.closedAt || new Date().toISOString(),
+          closingBalance: amount,
         },
         history: [closeTx, ...get().history],
-        loading: false
+        loading: false,
       });
     } catch (error: any) {
       console.error('Error closing cash register in Supabase:', error);
       alert(`Error al cerrar caja: ${error.message || 'Error inesperado'}`);
       set({ loading: false });
     }
+  },
+
+  appendTransactionsLocally: (newTxs, registerId) => {
+    if (!newTxs || newTxs.length === 0) return;
+    set((state) => {
+      const existingIds = new Set(state.session.transactions.map((t) => t.id));
+      const uniqueNew = newTxs.filter((t) => !existingIds.has(t.id));
+      if (uniqueNew.length === 0) return state;
+
+      const updatedSessionTxs = [...uniqueNew, ...state.session.transactions];
+      const newBalance = calculateCashBalance(state.session.openingBalance, updatedSessionTxs);
+
+      const existingHistIds = new Set(state.history.map((t) => t.id));
+      const uniqueHist = newTxs.filter((t) => !existingHistIds.has(t.id));
+
+      return {
+        session: {
+          ...state.session,
+          isOpen: true,
+          id: registerId || state.session.id,
+          currentBalance: newBalance,
+          transactions: updatedSessionTxs,
+        },
+        history: [...uniqueHist, ...state.history],
+      };
+    });
   },
 
   addTransaction: async (tx) => {

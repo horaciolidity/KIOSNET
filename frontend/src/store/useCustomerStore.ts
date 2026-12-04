@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 import { supabase } from '../utils/supabaseClient';
 import { useAuthStore } from './useAuthStore';
+import { useCashStore } from './useCashStore';
 
 export interface Customer {
   id: string;
@@ -26,7 +27,7 @@ interface CustomerState {
   updateCustomer: (id: string, customer: Partial<Customer>) => Promise<CustomerActionResult>;
   deleteCustomer: (id: string) => Promise<CustomerActionResult>;
   addDebt: (id: string, amount: number) => Promise<CustomerActionResult>;
-  payDebt: (id: string, amount: number) => Promise<CustomerActionResult>;
+  payDebt: (id: string, amount: number, method?: 'EFECTIVO' | 'TRANSFERENCIA' | 'DEBITO', description?: string) => Promise<CustomerActionResult>;
 }
 
 const mapCustomerRow = (c: any): Customer => {
@@ -272,38 +273,52 @@ export const useCustomerStore = create<CustomerState>((set, get) => ({
     }
   },
 
-  payDebt: async (id, amount) => {
+  payDebt: async (id, amount, method = 'EFECTIVO', description) => {
     const tenantId = useAuthStore.getState().user?.tenantId;
     if (!tenantId) return { success: false, error: 'Sesión no válida.' };
 
-    // 1. Optimistic Update
-    const originalCustomers = get().customers;
-    const target = originalCustomers.find(c => c.id === id);
-    if (!target) return { success: false, error: 'Cliente no encontrado.' };
-
-    const newDebt = Math.max(0, Number((target.debt - amount).toFixed(2)));
-
-    set((state) => ({
-      customers: state.customers.map((c) => c.id === id ? {
-        ...c,
-        debt: newDebt
-      } : c),
-    }));
-
-    // 2. Persist to Supabase
     try {
-      const { error: updateError } = await supabase
-        .from('Customer')
-        .update({ balance: newDebt })
-        .eq('id', id)
-        .eq('tenantId', tenantId);
+      const { data, error } = await supabase.rpc('pay_customer_debt', {
+        p_customer_id: id,
+        p_amount: amount,
+        p_method: method,
+        p_description: description || null,
+      });
 
-      if (updateError) throw updateError;
+      if (error) throw error;
+
+      const newDebt = Number(data?.newBalance ?? 0);
+
+      set((state) => ({
+        customers: state.customers.map((c) => c.id === id ? {
+          ...c,
+          debt: newDebt,
+        } : c),
+      }));
+
+      if (data?.movement) {
+        const mov = data.movement;
+        useCashStore.getState().appendTransactionsLocally(
+          [
+            {
+              id: mov.id,
+              registerId: mov.registerId,
+              type: 'PAGO_DEUDA',
+              amount: Number(mov.amount),
+              method: mov.method,
+              description: mov.description,
+              timestamp: mov.createdAt
+                ? (mov.createdAt.includes('Z') || mov.createdAt.includes('+') ? mov.createdAt : mov.createdAt.replace(' ', 'T') + 'Z')
+                : new Date().toISOString(),
+            },
+          ],
+          mov.registerId
+        );
+      }
+
       return { success: true };
     } catch (error: any) {
       console.error('Error paying debt in Supabase:', error);
-      // Revert if failed
-      set({ customers: originalCustomers });
       return { success: false, error: error?.message || 'No se pudo registrar el pago de la deuda.' };
     }
   },

@@ -16,12 +16,10 @@ import { Link } from 'react-router-dom';
 
 import { useCustomerStore } from '../store/useCustomerStore';
 import type { Customer } from '../store/useCustomerStore';
-import { useCashStore } from '../store/useCashStore';
 
 const Customers: React.FC = () => {
   const { user } = useAuthStore();
   const { customers, loading, fetchCustomers, addCustomer, updateCustomer, deleteCustomer, payDebt } = useCustomerStore();
-  const { addTransaction } = useCashStore();
   
   const isPlanExpired = user?.subExpiresAt ? new Date(user.subExpiresAt) <= new Date() : false;
   const isPro = Boolean(user?.subActive && !isPlanExpired && user?.plan?.toUpperCase() === 'PRO');
@@ -129,19 +127,18 @@ const Customers: React.FC = () => {
     setSaving(true);
     setFormError('');
     try {
-      const result = await payDebt(selectedCustomer.id, Math.min(amount, selectedCustomer.debt));
+      const appliedAmount = Math.min(amount, selectedCustomer.debt);
+      const result = await payDebt(
+        selectedCustomer.id,
+        appliedAmount,
+        payMethod,
+        `Pago de deuda - ${selectedCustomer.name}`
+      );
       if (!result.success) {
         setFormError(result.error || 'Error al registrar el pago.');
         return;
       }
 
-      await addTransaction({
-        type: 'PAGO_DEUDA',
-        amount: Math.min(amount, selectedCustomer.debt),
-        method: payMethod,
-        description: `Pago de deuda - ${selectedCustomer.name}`
-      });
-      
       setIsPayModalOpen(false);
       setSelectedCustomer(null);
       setPayAmount('');
